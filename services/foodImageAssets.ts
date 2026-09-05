@@ -3,13 +3,15 @@
  *
  * GENERATED FILE — do not edit by hand. Rebuild with:
  *   node --import tsx scripts/buildFoodImageAssets.ts
+ *   node --import tsx scripts/generateFoodImagesAI.ts
  *
  * Paths are served by express.static from public/food-images. They are returned to
  * clients as-is; the app resolves relative paths against SERVER_URL.
  *
- * Attribution for every file lives in public/food-images/credits.json.
+ * Attribution / provenance lives in public/food-images/credits.json (Wikimedia) or
+ * public/food-images/generated.json (AI).
  *
- * Generated 2026-09-04 with 312 concepts.
+ * Generated 2026-09-05 with 312 concepts.
  */
 export const LOCAL_FOOD_IMAGES: Record<string, string> = {
   'almond': '/food-images/almond.webp',

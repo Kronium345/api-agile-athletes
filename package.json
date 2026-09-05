@@ -10,6 +10,9 @@
     "build": "tsc",
     "seed:trainers": "node --import tsx scripts/seedTrainers.ts",
     "seed:groups": "node --import tsx scripts/seedGroups.ts",
+    "food-images:ai": "node --import tsx scripts/generateFoodImagesAI.ts",
+    "food-images:ai:sample": "node --import tsx scripts/generateFoodImagesAI.ts --force --only pizza,pasta,apple",
+    "food-images:ai:gemini": "node --import tsx scripts/generateFoodImagesAI.ts --provider gemini",
     "test": "node --import tsx --test tests/**/*.test.ts"
   },
   "keywords": [],

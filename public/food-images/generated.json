@@ -1,0 +1,33 @@
+{
+  "note": "AI-generated food thumbnails. Not photographs; see promptVersion. Default provider is Pollinations (free).",
+  "promptVersion": "v1",
+  "lastProvider": "pollinations",
+  "lastModel": "sana",
+  "generated": "2026-09-05",
+  "images": [
+    {
+      "file": "apple.webp",
+      "concept": "apple",
+      "provider": "pollinations",
+      "model": "sana",
+      "promptVersion": "v1",
+      "generatedAt": "2026-09-05T17:45:01.166Z"
+    },
+    {
+      "file": "pasta.webp",
+      "concept": "pasta",
+      "provider": "pollinations",
+      "model": "sana",
+      "promptVersion": "v1",
+      "generatedAt": "2026-09-05T17:45:45.818Z"
+    },
+    {
+      "file": "pizza.webp",
+      "concept": "pizza",
+      "provider": "pollinations",
+      "model": "sana",
+      "promptVersion": "v1",
+      "generatedAt": "2026-09-05T17:46:31.887Z"
+    }
+  ]
+}

@@ -161,7 +161,9 @@ router.get('/search', async (req: Request, res: Response) => {
       return res.status(400).json({ message: 'Query parameter q (or query) is required' });
     }
 
-    const limit = Math.min(Number(req.query.limit) || 8, 20);
+    // Keep the default small so search UIs stay scannable and so any future
+    // per-name image generation discovers fewer new names per keystroke.
+    const limit = Math.min(Number(req.query.limit) || 6, 10);
     const results = await searchFoodNutrition(String(query).trim(), limit);
 
     return res.status(200).json({
