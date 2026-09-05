@@ -465,7 +465,7 @@ async function main(): Promise<void> {
         ? await generateWithPollinations(concept, model)
         : await generateWithGemini(concept, model, geminiKey);
 
-    if (!result.ok) {
+    if (result.ok === false) {
       failed += 1;
       console.log(`FAIL HTTP ${result.status}: ${result.message.slice(0, 120)}`);
       if (result.billingBlocked) {
@@ -481,6 +481,7 @@ async function main(): Promise<void> {
       return;
     }
 
+    // result is GenerateResult from here (ok === true).
     try {
       await sharp(result.bytes)
         .resize(OUTPUT_SIZE, OUTPUT_SIZE, { fit: 'cover', position: 'centre' })
