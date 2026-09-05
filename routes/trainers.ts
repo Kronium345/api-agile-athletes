@@ -5,6 +5,7 @@ import {
   requireTrainer,
   type TrainerRequest,
 } from '../middleware/trainer.ts';
+import { listBookingsForTrainer } from '../models/booking.ts';
 import { listAvailableSlots, replaceTrainerSlots } from '../models/bookingSlot.ts';
 import {
   createTrainerLead,
@@ -31,6 +32,7 @@ import {
   addSavedTrainer,
   addTrainerRole,
   getUserById,
+  getUsersByIds,
   removeSavedTrainer,
 } from '../models/user.ts';
 import {
@@ -43,9 +45,11 @@ import {
 import { matchTrainers } from '../services/trainerMatch.ts';
 import { geocodeUkPostcode, toGeoPoint } from '../utils/geocode.ts';
 import { routeParam } from '../utils/routeParams.ts';
-import { getDisplayName } from '../utils/userDisplay.ts';
+import { getDisplayName, toPublicUserCard } from '../utils/userDisplay.ts';
 import { toTrainerDetail, toTrainerListItem } from '../utils/trainerResponse.ts';
 import trainerContentRoutes from './trainerContent.ts';
+
+const ACTIVE_BOOKING_STATUSES = new Set(['pending_payment', 'confirmed', 'completed']);
 
 const router = express.Router();
 
@@ -84,6 +88,72 @@ router.get('/leads', authenticate, requireTrainer, async (req: TrainerRequest, r
   } catch (error: unknown) {
     console.error('GET /trainers/leads error:', error);
     return res.status(500).json({ success: false, error: 'Failed to fetch leads' });
+  }
+});
+
+/**
+ * Members linked to this trainer via bookings (and optionally leads).
+ * Used by the coach video library to pick / auto-assign assignees.
+ */
+router.get('/me/clients', authenticate, requireTrainer, async (req: TrainerRequest, res: Response) => {
+  try {
+    const trainerId = req.trainerProfile!.trainerId;
+    const [bookings, leads] = await Promise.all([
+      listBookingsForTrainer(trainerId),
+      listLeadsForTrainer(trainerId),
+    ]);
+
+    const fromBooking = new Set<string>();
+    for (const b of bookings) {
+      if (ACTIVE_BOOKING_STATUSES.has(b.status) && b.memberId) {
+        fromBooking.add(b.memberId);
+      }
+    }
+
+    const leadNameByMember = new Map<string, string>();
+    const fromLead = new Set<string>();
+    for (const lead of leads) {
+      if (!lead.memberId) continue;
+      fromLead.add(lead.memberId);
+      if (lead.memberName?.trim()) {
+        leadNameByMember.set(lead.memberId, lead.memberName.trim());
+      }
+    }
+
+    const allIds = [...new Set([...fromBooking, ...fromLead])];
+    const users = await getUsersByIds(allIds);
+    const userById = new Map(users.map((u) => [u.userId, u]));
+
+    const clients = allIds.map((userId) => {
+      const user = userById.get(userId);
+      const card = user
+        ? toPublicUserCard(user)
+        : {
+            userId,
+            displayName: leadNameByMember.get(userId) || 'Member',
+            avatarLetter: (leadNameByMember.get(userId) || 'M').charAt(0).toUpperCase(),
+            avatar: null as string | null,
+          };
+      const sources: Array<'booking' | 'lead'> = [];
+      if (fromBooking.has(userId)) sources.push('booking');
+      if (fromLead.has(userId)) sources.push('lead');
+      return {
+        ...card,
+        sources,
+        /** Prefer auto-select when they have a booking with this trainer. */
+        autoAssign: fromBooking.has(userId),
+      };
+    });
+
+    clients.sort((a, b) => {
+      if (a.autoAssign !== b.autoAssign) return a.autoAssign ? -1 : 1;
+      return a.displayName.localeCompare(b.displayName);
+    });
+
+    return res.json({ success: true, clients });
+  } catch (error: unknown) {
+    console.error('GET /trainers/me/clients error:', error);
+    return res.status(500).json({ success: false, error: 'Failed to fetch clients' });
   }
 });
 

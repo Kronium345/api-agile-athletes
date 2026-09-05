@@ -81,6 +81,7 @@ All routes are under `/trainers` (same mount as PT network).
 
 | Method | Route | Auth | Purpose |
 |--------|-------|------|---------|
+| `GET` | `/trainers/me/clients` | Trainer | Members from bookings (+ leads) for assignment |
 | `GET` | `/trainers/me/content` | Trainer | List own videos |
 | `POST` | `/trainers/me/content` | Trainer | Multipart upload |
 | `PUT` | `/trainers/me/content/:videoId` | Trainer | Update metadata / assignees |
@@ -88,6 +89,29 @@ All routes are under `/trainers` (same mount as PT network).
 | `GET` | `/trainers/content/assigned` | User | Assigned videos (any coach) |
 | `GET` | `/trainers/:trainerId/content` | User | Assigned videos from one coach |
 | `GET` | `/trainers/content/play/:videoId` | Token | Local dev stream only |
+
+### `GET /trainers/me/clients`
+
+Returns hydrated members linked to the trainer:
+
+- **booking** — `pending_payment`, `confirmed`, or `completed` (these are `autoAssign: true`)
+- **lead** — intro requests (shown as optional assignees, not auto-selected)
+
+```json
+{
+  "success": true,
+  "clients": [
+    {
+      "userId": "…",
+      "displayName": "Alex",
+      "avatarLetter": "A",
+      "avatar": null,
+      "sources": ["booking"],
+      "autoAssign": true
+    }
+  ]
+}
+```
 
 ### `POST /trainers/me/content` (multipart)
 

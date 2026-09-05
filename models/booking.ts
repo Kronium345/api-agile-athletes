@@ -82,3 +82,8 @@ export async function listBookingsForUser(
 
   return getCollection().find(filter).sort({ startsAt: -1 }).toArray();
 }
+
+/** Bookings where this trainer profile is the coach (any status). */
+export async function listBookingsForTrainer(trainerId: string): Promise<Booking[]> {
+  return getCollection().find({ trainerId }).sort({ startsAt: -1 }).toArray();
+}
