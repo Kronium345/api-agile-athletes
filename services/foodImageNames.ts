@@ -139,6 +139,9 @@ export function buildSearchCandidates(raw: string): string[] {
     for (let i = detail.length - 1; i >= 0; i -= 1) {
       if (isSearchableAlone(detail[i])) add(detail[i]);
     }
+  } else if (!isIngredientList && segments.length === 2) {
+    // Qualifier-only tails still name dishes: "apple, baked" → "baked apple".
+    add(`${segments[1]} ${base}`);
   }
 
   // "macaroni or pasta salad with egg" — the dish usually sits in the last

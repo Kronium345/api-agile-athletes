@@ -24,6 +24,7 @@ const USER_AGENT = 'oq-agile-athletes/1.0 (food image map generator)';
  */
 const CATEGORIES = {
   pasta: 'Pasta',
+  'pasta with sauce': 'Pasta',
   spaghetti: 'Spaghetti',
   macaroni: 'Macaroni',
   lasagna: 'Lasagne',
@@ -86,6 +87,12 @@ const CATEGORIES = {
   pancake: 'Pancake',
   waffle: 'Waffle',
   apple: 'Apple',
+  'apple cider': 'Apple cider',
+  'baked apple': 'Baked apple',
+  'dried apple': 'Dried fruit',
+  'candied apple': 'Candy apple',
+  'apple pie': 'Apple pie',
+  cider: 'Cider',
   banana: 'Banana',
   orange: 'Orange (fruit)',
   strawberry: 'Strawberry',

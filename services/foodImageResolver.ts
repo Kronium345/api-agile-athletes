@@ -109,23 +109,30 @@ const MAX_CATEGORY_MATCH_WORDS = 5;
 
 /** Progressively broader forms of a name, used for the parent-concept tier. */
 function parentForms(candidate: string): string[] {
-  const forms = new Set<string>();
+  const forms: string[] = [];
+  const add = (value: string) => {
+    const cleaned = value.replace(/\s+/g, ' ').trim();
+    if (cleaned && !forms.includes(cleaned)) forms.push(cleaned);
+  };
 
   const head = headOf(candidate);
-  forms.add(head);
-  forms.add(stripQualifierWords(head));
+  add(head);
+  add(stripQualifierWords(head));
 
-  // Drop leading describing words: "boneless skinless chicken" -> "chicken".
   const words = stripQualifierWords(head).split(' ').filter(Boolean);
-  for (let start = 0; start < words.length; start += 1) {
-    const tail = words.slice(start).join(' ');
-    if (tail) forms.add(tail);
+
+  // Longer prefixes first so "apple pie filling" tries "apple pie" before "apple".
+  for (let end = words.length; end >= 1; end -= 1) {
+    add(words.slice(0, end).join(' '));
   }
 
-  // Trailing head noun on its own: "chicken breast" -> "chicken".
-  if (words.length > 1) forms.add(words[0]);
+  // Drop leading describing words: "boneless skinless chicken" -> "chicken".
+  for (let start = 0; start < words.length; start += 1) {
+    add(words.slice(start).join(' '));
+  }
 
-  return Array.from(forms).filter(Boolean);
+  // Longest first so "noodle soup" wins over "chicken" inside "chicken noodle soup".
+  return forms.sort((a, b) => b.length - a.length);
 }
 
 /**
@@ -194,6 +201,33 @@ export function resolveFoodImage(name: string): FoodImageMatch | null {
 /** Convenience wrapper for callers that only set an `imageUrl` field. */
 export function resolveFoodImageUrl(name: string): string | undefined {
   return resolveFoodImage(name)?.imageUrl;
+}
+
+/**
+ * Picks search hits so each visible row has a different thumbnail when possible.
+ *
+ * FitVete returns many nutrition variants that share one visual concept
+ * ("pasta, dry, enriched" and "pasta, cooked" → pasta.webp). Showing all of them
+ * makes the UI look broken. We over-fetch, then keep the first hit per image key.
+ *
+ * Rows with no image still appear (keyed by name) so obscure foods are not dropped.
+ */
+export function diversifyByFoodImage<T extends { name: string }>(items: T[], limit: number): T[] {
+  if (limit <= 0 || !items.length) return [];
+
+  const picked: T[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const item of items) {
+    const match = resolveFoodImage(item.name);
+    const key = match?.imageKey ?? `name:${normalizeFoodName(item.name)}`;
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    picked.push(item);
+    if (picked.length >= limit) break;
+  }
+
+  return picked;
 }
 
 /**

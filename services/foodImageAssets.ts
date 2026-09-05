@@ -11,18 +11,21 @@
  * Attribution / provenance lives in public/food-images/credits.json (Wikimedia) or
  * public/food-images/generated.json (AI).
  *
- * Generated 2026-09-05 with 312 concepts.
+ * Generated 2026-09-05 with 319 concepts.
  */
 export const LOCAL_FOOD_IMAGES: Record<string, string> = {
   'almond': '/food-images/almond.webp',
   'almond milk': '/food-images/almond-milk.webp',
   'apple': '/food-images/apple.webp',
+  'apple cider': '/food-images/apple-cider.webp',
+  'apple pie': '/food-images/apple-pie.webp',
   'apricot': '/food-images/apricot.webp',
   'artichoke': '/food-images/artichoke.webp',
   'avocado': '/food-images/avocado.webp',
   'bacon': '/food-images/bacon.webp',
   'bagel': '/food-images/bagel.webp',
   'baguette': '/food-images/baguette.webp',
+  'baked apple': '/food-images/baked-apple.webp',
   'baked beans': '/food-images/baked-beans.webp',
   'baked potato': '/food-images/baked-potato.webp',
   'baklava': '/food-images/baklava.webp',
@@ -55,6 +58,7 @@ export const LOCAL_FOOD_IMAGES: Record<string, string> = {
   'caesar salad': '/food-images/caesar-salad.webp',
   'cake': '/food-images/cake.webp',
   'calamari': '/food-images/calamari.webp',
+  'candied apple': '/food-images/candied-apple.webp',
   'cantaloupe': '/food-images/cantaloupe.webp',
   'carbonara': '/food-images/carbonara.webp',
   'carrot': '/food-images/carrot.webp',
@@ -79,6 +83,7 @@ export const LOCAL_FOOD_IMAGES: Record<string, string> = {
   'chocolate': '/food-images/chocolate.webp',
   'chow mein': '/food-images/chow-mein.webp',
   'churro': '/food-images/churro.webp',
+  'cider': '/food-images/cider.webp',
   'clam chowder': '/food-images/clam-chowder.webp',
   'club sandwich': '/food-images/club-sandwich.webp',
   'coconut': '/food-images/coconut.webp',
@@ -104,6 +109,7 @@ export const LOCAL_FOOD_IMAGES: Record<string, string> = {
   'dim sum': '/food-images/dim-sum.webp',
   'dosa': '/food-images/dosa.webp',
   'doughnut': '/food-images/doughnut.webp',
+  'dried apple': '/food-images/dried-apple.webp',
   'duck': '/food-images/duck.webp',
   'dumpling': '/food-images/dumpling.webp',
   'edamame': '/food-images/edamame.webp',
@@ -208,6 +214,7 @@ export const LOCAL_FOOD_IMAGES: Record<string, string> = {
   'parmesan': '/food-images/parmesan.webp',
   'pasta': '/food-images/pasta.webp',
   'pasta salad': '/food-images/pasta-salad.webp',
+  'pasta with sauce': '/food-images/pasta-with-sauce.webp',
   'pastrami': '/food-images/pastrami.webp',
   'peach': '/food-images/peach.webp',
   'peanut': '/food-images/peanut.webp',

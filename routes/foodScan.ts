@@ -22,7 +22,7 @@ import {
 } from '../services/foodService.ts';
 import { buildFoodScanApiPayload } from '../services/foodScanResponse.ts';
 import { openFoodImageStream } from '../services/foodImageService.ts';
-import { attachFoodImages, resolveFoodImageUrl } from '../services/foodImageResolver.ts';
+import { attachFoodImages, diversifyByFoodImage, resolveFoodImageUrl } from '../services/foodImageResolver.ts';
 import {
   foodAnalysisErrorToHttp,
   isFoodAnalysisServiceError,
@@ -161,10 +161,14 @@ router.get('/search', async (req: Request, res: Response) => {
       return res.status(400).json({ message: 'Query parameter q (or query) is required' });
     }
 
-    // Keep the default small so search UIs stay scannable and so any future
-    // per-name image generation discovers fewer new names per keystroke.
-    const limit = Math.min(Number(req.query.limit) || 6, 10);
-    const results = await searchFoodNutrition(String(query).trim(), limit);
+    // Prefer distinct thumbnails in the list. FitVete returns many nutrition
+    // variants that share one catalog image; over-fetch then keep one row per image.
+    const limit = Math.min(Number(req.query.limit) || 4, 8);
+    const fetchLimit = Math.min(Math.max(limit * 4, 12), 24);
+    const results = diversifyByFoodImage(
+      await searchFoodNutrition(String(query).trim(), fetchLimit),
+      limit
+    );
 
     return res.status(200).json({
       query: String(query).trim(),

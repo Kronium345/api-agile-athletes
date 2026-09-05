@@ -14,12 +14,68 @@
       "generatedAt": "2026-09-05T17:45:01.166Z"
     },
     {
+      "file": "apple-cider.webp",
+      "concept": "apple cider",
+      "provider": "pollinations",
+      "model": "sana",
+      "promptVersion": "v1",
+      "generatedAt": "2026-09-05T18:07:51.515Z"
+    },
+    {
+      "file": "apple-pie.webp",
+      "concept": "apple pie",
+      "provider": "pollinations",
+      "model": "sana",
+      "promptVersion": "v1",
+      "generatedAt": "2026-09-05T18:08:36.486Z"
+    },
+    {
+      "file": "baked-apple.webp",
+      "concept": "baked apple",
+      "provider": "pollinations",
+      "model": "sana",
+      "promptVersion": "v1",
+      "generatedAt": "2026-09-05T18:09:21.719Z"
+    },
+    {
+      "file": "candied-apple.webp",
+      "concept": "candied apple",
+      "provider": "pollinations",
+      "model": "sana",
+      "promptVersion": "v1",
+      "generatedAt": "2026-09-05T18:10:06.277Z"
+    },
+    {
+      "file": "cider.webp",
+      "concept": "cider",
+      "provider": "pollinations",
+      "model": "sana",
+      "promptVersion": "v1",
+      "generatedAt": "2026-09-05T18:10:51.265Z"
+    },
+    {
+      "file": "dried-apple.webp",
+      "concept": "dried apple",
+      "provider": "pollinations",
+      "model": "sana",
+      "promptVersion": "v1",
+      "generatedAt": "2026-09-05T18:11:37.017Z"
+    },
+    {
       "file": "pasta.webp",
       "concept": "pasta",
       "provider": "pollinations",
       "model": "sana",
       "promptVersion": "v1",
       "generatedAt": "2026-09-05T17:45:45.818Z"
+    },
+    {
+      "file": "pasta-with-sauce.webp",
+      "concept": "pasta with sauce",
+      "provider": "pollinations",
+      "model": "sana",
+      "promptVersion": "v1",
+      "generatedAt": "2026-09-05T18:12:21.528Z"
     },
     {
       "file": "pizza.webp",

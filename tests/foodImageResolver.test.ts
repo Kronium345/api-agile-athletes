@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   canonicalizeConcept,
+  diversifyByFoodImage,
   getFoodImageCatalogSize,
   resolveFoodImage,
   resolveFoodImageUrl,
@@ -58,6 +59,27 @@ describe('foodImageResolver', () => {
     // The umbrella is still used when nothing more specific exists.
     assert.equal(keyFor('Soup, oxtail, dry mix'), 'soup');
     assert.equal(keyFor('Bread, whole-wheat, commercially prepared'), 'bread');
+  });
+
+  it('matches prep variants that are their own dish concepts', () => {
+    assert.equal(keyFor('apple, baked'), 'baked apple');
+    assert.equal(keyFor('apple, dried'), 'dried apple');
+    assert.equal(keyFor('apple cider'), 'apple cider');
+    assert.equal(keyFor('apple pie filling'), 'apple pie');
+    assert.equal(keyFor('pasta with sauce, nfs'), 'pasta with sauce');
+  });
+
+  it('diversifies search rows so each thumbnail appears once', () => {
+    const rows = [
+      { name: 'apple' },
+      { name: 'apple, raw' },
+      { name: 'apple cider' },
+      { name: 'apple, baked' },
+      { name: 'pasta' },
+      { name: 'pasta, cooked' },
+    ];
+    const picked = diversifyByFoodImage(rows, 4).map((row) => row.name);
+    assert.deepEqual(picked, ['apple', 'apple cider', 'apple, baked', 'pasta']);
   });
 
   it('falls back to the parent concept for cuts and body parts', () => {
