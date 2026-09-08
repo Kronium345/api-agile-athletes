@@ -9,6 +9,7 @@
     "dev:ts-node": "nodemon --exec \"npx ts-node --esm\" index.ts",
     "build": "tsc",
     "seed:trainers": "node --import tsx scripts/seedTrainers.ts",
+    "purge:trainers": "node --import tsx scripts/purgeSeedTrainers.ts",
     "seed:groups": "node --import tsx scripts/seedGroups.ts",
     "food-images:ai": "node --import tsx scripts/generateFoodImagesAI.ts",
     "food-images:ai:sample": "node --import tsx scripts/generateFoodImagesAI.ts --force --only pizza,pasta,apple",

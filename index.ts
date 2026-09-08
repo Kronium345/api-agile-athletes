@@ -20,6 +20,12 @@ import { ensureFitnessGroupIndexes } from './models/fitnessGroup.ts';
 import { ensureStepHistoryIndexes } from './models/stepHistory.ts';
 import { ensurePerformanceCheckinIndexes } from './models/performanceCheckin.ts';
 import { ensureTrainerReviewIndexes } from './models/trainerReview.ts';
+import { ensureBookingIndexes } from './models/booking.ts';
+import { ensureBookingSlotIndexes } from './models/bookingSlot.ts';
+import { startBookingSweeper } from './services/bookingSweeper.ts';
+import { isAdminApiConfigured } from './middleware/adminKey.ts';
+import { describeCancellationPolicy } from './services/bookingPolicy.ts';
+import { getPlatformCommissionPercent, getStripe } from './services/stripeConnect.ts';
 
 import analyzeFoodRoutes from './routes/analyzeFood.ts';
 import aiChatRoutes from './routes/aiChat.ts';
@@ -36,6 +42,7 @@ import historyRoutes from './routes/history.ts';
 import stepsRoutes from './routes/steps.ts';
 import userRoutes from './routes/user.ts';
 import userStatsRoutes from './routes/userStats.ts';
+import adminRoutes from './routes/admin.ts';
 import bookingsRoutes from './routes/bookings.ts';
 import communityRoutes from './routes/community.ts';
 import stripeWebhookRoutes from './routes/stripeWebhook.ts';
@@ -98,6 +105,7 @@ app.use('/workflow', workflowRoutes);
 app.use('/activity', activityRoutes);
 app.use('/trainers', trainersRoutes);
 app.use('/bookings', bookingsRoutes);
+app.use('/admin', adminRoutes);
 app.use('/community', communityRoutes);
 app.use('/performance', performanceRoutes);
 app.use('/recovery', recoveryRoutes);
@@ -138,6 +146,8 @@ async function startServer() {
     await ensureUserIndexes();
     await ensureTrainerProfileIndexes();
     await ensureTrainerReviewIndexes();
+    await ensureBookingIndexes();
+    await ensureBookingSlotIndexes();
     await ensureFitnessGroupIndexes();
     await ensureStepHistoryIndexes();
     await ensurePerformanceCheckinIndexes();
@@ -159,6 +169,37 @@ async function startServer() {
       readyForQuizUi: quizStatus.readyForQuizUi,
       readyForPredict: quizStatus.readyForPredict,
     });
+
+    /**
+     * Marketplace readiness, logged loudly because a missing key here means the app
+     * shows "Book" buttons that cannot take a payment.
+     */
+    const stripeSecret = process.env.STRIPE_SECRET_KEY?.trim() || '';
+    const stripeMode = stripeSecret.startsWith('sk_live')
+      ? 'live'
+      : stripeSecret
+        ? 'test'
+        : 'not configured';
+    console.log('[marketplace] payments:', {
+      stripe: stripeMode,
+      stripeClientReady: Boolean(getStripe()),
+      webhookSecret: Boolean(process.env.STRIPE_WEBHOOK_SECRET?.trim()),
+      commissionPercent: getPlatformCommissionPercent(),
+      cancellationWindowHours: describeCancellationPolicy().windowHours,
+      adminApi: isAdminApiConfigured(),
+    });
+    if (!stripeSecret) {
+      console.warn(
+        '[marketplace] STRIPE_SECRET_KEY missing — POST /bookings will return 503 and no session can be paid for'
+      );
+    }
+    if (!process.env.STRIPE_WEBHOOK_SECRET?.trim()) {
+      console.warn(
+        '[marketplace] STRIPE_WEBHOOK_SECRET missing — bookings will only confirm via the app calling /bookings/:id/confirm'
+      );
+    }
+
+    startBookingSweeper();
 
     // PT mock seed disabled — re-enable when frontend uses live trainer data
     // const trainerSeed = await ensureTrainerDataSeeded();

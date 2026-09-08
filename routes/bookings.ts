@@ -2,22 +2,94 @@ import express, { Response } from 'express';
 import { authenticate, AuthenticatedRequest } from '../middleware/auth.ts';
 import {
   createBooking,
+  ensureBookingIndexes,
   getBookingById,
   listBookingsForUser,
   updateBooking,
+  type Booking,
 } from '../models/booking.ts';
-import { getSlotById, markSlotAvailable, markSlotUnavailable } from '../models/bookingSlot.ts';
-import { getTrainerProfileById, getTrainerProfileByUserId } from '../models/trainerProfile.ts';
+import { claimSlot, markSlotAvailable } from '../models/bookingSlot.ts';
+import {
+  getTrainerProfileById,
+  getTrainerProfileByUserId,
+  getTrainerProfilesByIds,
+} from '../models/trainerProfile.ts';
+import { getUsersByIds } from '../models/user.ts';
+import {
+  describeCancellationPolicy,
+  resolveCancellation,
+  type CancelActor,
+} from '../services/bookingPolicy.ts';
 import {
   createBookingPaymentIntent,
   getPlatformCommissionPercent,
   getStripe,
 } from '../services/stripeConnect.ts';
+import { toBookingResponse } from '../utils/bookingResponse.ts';
 import { routeParam } from '../utils/routeParams.ts';
+import { getDisplayName } from '../utils/userDisplay.ts';
 
 const router = express.Router();
 
+router.use(async (_req, _res, next) => {
+  try {
+    await ensureBookingIndexes();
+    next();
+  } catch (error) {
+    next(error);
+  }
+});
+
+/** Resolve the trainer and member display names for a set of bookings in two queries. */
+async function nameLookup(bookings: Booking[]): Promise<{
+  trainerName: (id: string) => string;
+  memberName: (id: string) => string;
+}> {
+  const trainerIds = [...new Set(bookings.map((b) => b.trainerId))];
+  const memberIds = [...new Set(bookings.map((b) => b.memberId))];
+
+  const [trainers, members] = await Promise.all([
+    getTrainerProfilesByIds(trainerIds),
+    getUsersByIds(memberIds),
+  ]);
+
+  const trainerNames = new Map(trainers.map((t) => [t.trainerId, t.displayName]));
+  const memberNames = new Map(members.map((u) => [u.userId, getDisplayName(u)]));
+
+  return {
+    trainerName: (id) => trainerNames.get(id) || 'Trainer',
+    memberName: (id) => memberNames.get(id) || 'Member',
+  };
+}
+
+async function respondWithBooking(
+  res: Response,
+  booking: Booking,
+  status = 200,
+  extra: Record<string, unknown> = {}
+): Promise<Response> {
+  const names = await nameLookup([booking]);
+  return res.status(status).json({
+    success: true,
+    booking: toBookingResponse(booking, {
+      trainerName: names.trainerName(booking.trainerId),
+      memberName: names.memberName(booking.memberId),
+    }),
+    ...extra,
+  });
+}
+
+/** Cancellation terms, shown in checkout before the member pays. */
+router.get('/policy', (_req, res: Response) => {
+  return res.json({
+    success: true,
+    policy: describeCancellationPolicy(),
+    commissionPercent: getPlatformCommissionPercent(),
+  });
+});
+
 router.post('/', authenticate, async (req: AuthenticatedRequest, res: Response) => {
+  let claimedSlotId: string | null = null;
   try {
     const { trainerId, slotId } = req.body as { trainerId?: string; slotId?: string };
     if (!trainerId || !slotId) {
@@ -28,21 +100,35 @@ router.post('/', authenticate, async (req: AuthenticatedRequest, res: Response) 
     if (!trainer?.published) {
       return res.status(404).json({ success: false, error: 'Trainer not found' });
     }
-    if (!trainer.stripeConnectOnboarded || !trainer.chargesEnabled || !trainer.stripeConnectAccountId) {
+    if (trainer.userId === req.userId) {
+      return res.status(400).json({ success: false, error: 'You cannot book your own sessions' });
+    }
+    if (
+      !trainer.stripeConnectOnboarded ||
+      !trainer.chargesEnabled ||
+      !trainer.stripeConnectAccountId
+    ) {
       return res.status(400).json({
         success: false,
         error: 'Trainer is not set up to accept payments yet',
       });
     }
 
-    const slot = await getSlotById(slotId);
-    if (!slot || slot.trainerId !== trainerId || !slot.available) {
-      return res.status(400).json({ success: false, error: 'Slot is not available' });
+    const stripe = getStripe();
+    if (!stripe) {
+      return res.status(503).json({ success: false, error: 'Stripe is not configured' });
     }
+
+    // Claim before charging: the slot flips to unavailable in the same write that
+    // checks it, so a simultaneous booking of the same session gets the 409.
+    const slot = await claimSlot(slotId, trainerId);
+    if (!slot) {
+      return res.status(409).json({ success: false, error: 'That slot was just taken' });
+    }
+    claimedSlotId = slot.slotId;
 
     const amountPence = Math.round((trainer.priceFrom || 50) * 100);
     const platformFeePence = Math.round((amountPence * getPlatformCommissionPercent()) / 100);
-    const trainerPayoutPence = amountPence - platformFeePence;
 
     const booking = await createBooking({
       trainerId,
@@ -52,12 +138,8 @@ router.post('/', authenticate, async (req: AuthenticatedRequest, res: Response) 
       endsAt: slot.endsAt,
       amountPence,
       platformFeePence,
-      trainerPayoutPence,
+      trainerPayoutPence: amountPence - platformFeePence,
     });
-
-    if (!getStripe()) {
-      return res.status(503).json({ success: false, error: 'Stripe is not configured' });
-    }
 
     const payment = await createBookingPaymentIntent({
       amountPence,
@@ -67,24 +149,26 @@ router.post('/', authenticate, async (req: AuthenticatedRequest, res: Response) 
       memberId: req.userId!,
     });
 
-    await updateBooking(booking.bookingId, {
+    const updated = await updateBooking(booking.bookingId, {
       stripePaymentIntentId: payment.paymentIntentId,
       platformFeePence: payment.platformFeePence,
       trainerPayoutPence: amountPence - payment.platformFeePence,
     });
 
-    await markSlotUnavailable(slotId);
-
-    const updated = await getBookingById(booking.bookingId);
-    return res.status(201).json({
-      success: true,
-      booking: updated,
+    return respondWithBooking(res, updated ?? booking, 201, {
       clientSecret: payment.clientSecret,
+      policy: describeCancellationPolicy(),
     });
   } catch (error: unknown) {
     const err = error as Error;
     console.error('POST /bookings error:', err);
-    return res.status(500).json({ success: false, error: err.message || 'Failed to create booking' });
+    // Don't strand the slot if PaymentIntent creation blew up after the claim.
+    if (claimedSlotId) {
+      await markSlotAvailable(claimedSlotId).catch(() => undefined);
+    }
+    return res
+      .status(500)
+      .json({ success: false, error: err.message || 'Failed to create booking' });
   }
 });
 
@@ -98,20 +182,31 @@ router.post('/:id/confirm', authenticate, async (req: AuthenticatedRequest, res:
     if (booking.memberId !== req.userId) {
       return res.status(403).json({ success: false, error: 'Unauthorized' });
     }
+    if (booking.status === 'confirmed' || booking.status === 'completed') {
+      return respondWithBooking(res, booking);
+    }
 
     const stripe = getStripe();
     if (stripe && booking.stripePaymentIntentId) {
       const intent = await stripe.paymentIntents.retrieve(booking.stripePaymentIntentId);
       if (intent.status === 'succeeded') {
         const updated = await updateBooking(bookingId, { status: 'confirmed' });
-        return res.json({ success: true, booking: updated });
+        return respondWithBooking(res, updated ?? booking);
+      }
+      if (intent.status === 'processing') {
+        return res.status(202).json({
+          success: true,
+          pending: true,
+          error: 'Payment is still processing',
+          booking: toBookingResponse(booking),
+        });
       }
     }
 
     return res.status(400).json({
       success: false,
       error: 'Payment not yet confirmed',
-      booking,
+      booking: toBookingResponse(booking),
     });
   } catch (error: unknown) {
     console.error('POST /bookings/:id/confirm error:', error);
@@ -126,7 +221,18 @@ router.get('/me', authenticate, async (req: AuthenticatedRequest, res: Response)
       req.userId!,
       trainerProfile?.trainerId ?? null
     );
-    return res.json({ success: true, bookings });
+    const names = await nameLookup(bookings);
+
+    return res.json({
+      success: true,
+      policy: describeCancellationPolicy(),
+      bookings: bookings.map((b) =>
+        toBookingResponse(b, {
+          trainerName: names.trainerName(b.trainerId),
+          memberName: names.memberName(b.memberId),
+        })
+      ),
+    });
   } catch (error: unknown) {
     console.error('GET /bookings/me error:', error);
     return res.status(500).json({ success: false, error: 'Failed to fetch bookings' });
@@ -147,32 +253,129 @@ router.post('/:id/cancel', authenticate, async (req: AuthenticatedRequest, res: 
     if (!isMember && !isTrainer) {
       return res.status(403).json({ success: false, error: 'Unauthorized' });
     }
-
     if (booking.status === 'cancelled') {
-      return res.json({ success: true, booking });
+      return respondWithBooking(res, booking);
+    }
+    if (booking.status === 'completed') {
+      return res.status(400).json({
+        success: false,
+        error: 'This session has already taken place',
+      });
     }
 
+    const actor: CancelActor = isMember ? 'member' : 'trainer';
+    const decision = resolveCancellation({ booking, actor });
     const stripe = getStripe();
-    if (
-      stripe &&
-      booking.stripePaymentIntentId &&
-      (booking.status === 'confirmed' || booking.status === 'pending_payment')
-    ) {
+    let refundedPence = 0;
+
+    if (stripe && booking.stripePaymentIntentId) {
       try {
-        await stripe.refunds.create({
-          payment_intent: booking.stripePaymentIntentId,
-        });
+        if (decision.cancelIntent) {
+          const intent = await stripe.paymentIntents.retrieve(booking.stripePaymentIntentId);
+          if (intent.status === 'succeeded') {
+            // Payment landed between the read and the cancel; refund instead.
+            const refund = await stripe.refunds.create({
+              payment_intent: booking.stripePaymentIntentId,
+              refund_application_fee: true,
+              reverse_transfer: true,
+            });
+            refundedPence = refund.amount ?? booking.amountPence;
+          } else if (intent.status !== 'canceled') {
+            await stripe.paymentIntents.cancel(booking.stripePaymentIntentId, {
+              cancellation_reason: 'requested_by_customer',
+            });
+          }
+        } else if (decision.refundPence > 0) {
+          const refund = await stripe.refunds.create({
+            payment_intent: booking.stripePaymentIntentId,
+            amount: decision.refundPence,
+            refund_application_fee: decision.refundApplicationFee,
+            reverse_transfer: true,
+          });
+          refundedPence = refund.amount ?? decision.refundPence;
+        }
       } catch (refundErr) {
-        console.warn('[bookings] refund failed:', (refundErr as Error).message);
+        console.error('[bookings] refund failed:', (refundErr as Error).message);
+        return res.status(502).json({
+          success: false,
+          error: 'Could not process the refund — no changes were made. Please try again.',
+        });
       }
     }
 
     await markSlotAvailable(booking.slotId);
-    const updated = await updateBooking(bookingId, { status: 'cancelled' });
-    return res.json({ success: true, booking: updated });
+    const updated = await updateBooking(bookingId, {
+      status: 'cancelled',
+      cancelledBy: actor,
+      cancelledAt: new Date().toISOString(),
+      cancellationPolicy: decision.policy,
+      refundedPence,
+    });
+
+    return respondWithBooking(res, updated ?? booking, 200, {
+      refund: {
+        refundedPence,
+        policy: decision.policy,
+        reason: decision.reason,
+      },
+    });
   } catch (error: unknown) {
     console.error('POST /bookings/:id/cancel error:', error);
     return res.status(500).json({ success: false, error: 'Failed to cancel booking' });
+  }
+});
+
+/**
+ * Member closed the PaymentSheet without paying.
+ *
+ * Same effect as cancelling a pending booking, but it lets the app hand the slot
+ * back immediately instead of waiting on the sweeper's TTL.
+ */
+router.post('/:id/abandon', authenticate, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const bookingId = routeParam(req.params.id);
+    const booking = await getBookingById(bookingId);
+    if (!booking) {
+      return res.status(404).json({ success: false, error: 'Booking not found' });
+    }
+    if (booking.memberId !== req.userId) {
+      return res.status(403).json({ success: false, error: 'Unauthorized' });
+    }
+    if (booking.status !== 'pending_payment') {
+      return respondWithBooking(res, booking);
+    }
+
+    const stripe = getStripe();
+    if (stripe && booking.stripePaymentIntentId) {
+      try {
+        const intent = await stripe.paymentIntents.retrieve(booking.stripePaymentIntentId);
+        if (intent.status === 'succeeded') {
+          const updated = await updateBooking(bookingId, { status: 'confirmed' });
+          return respondWithBooking(res, updated ?? booking);
+        }
+        if (intent.status !== 'canceled') {
+          await stripe.paymentIntents.cancel(booking.stripePaymentIntentId, {
+            cancellation_reason: 'abandoned',
+          });
+        }
+      } catch (error) {
+        console.warn('[bookings] abandon cleanup failed:', (error as Error).message);
+      }
+    }
+
+    await markSlotAvailable(booking.slotId);
+    const updated = await updateBooking(bookingId, {
+      status: 'cancelled',
+      cancelledBy: 'member',
+      cancelledAt: new Date().toISOString(),
+      cancellationPolicy: 'pre_payment',
+      refundedPence: 0,
+    });
+
+    return respondWithBooking(res, updated ?? booking);
+  } catch (error: unknown) {
+    console.error('POST /bookings/:id/abandon error:', error);
+    return res.status(500).json({ success: false, error: 'Failed to release booking' });
   }
 });
 

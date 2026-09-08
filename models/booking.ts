@@ -19,12 +19,31 @@ export interface Booking {
   trainerPayoutPence: number;
   status: BookingStatus;
   stripePaymentIntentId?: string;
+  /** Amount actually refunded, set on cancellation. */
+  refundedPence?: number;
+  /** Which cancellation rule was applied, for support and receipts. */
+  cancellationPolicy?: 'pre_payment' | 'trainer_cancelled' | 'free_window' | 'late_notice';
+  cancelledBy?: 'member' | 'trainer' | 'system';
+  cancelledAt?: string;
   createdAt: string;
   updatedAt: string;
 }
 
 function getCollection(): Collection<Booking> {
   return getMongoClient().db(getMongoDbName()).collection<Booking>(COLLECTION);
+}
+
+let indexesEnsured = false;
+
+export async function ensureBookingIndexes(): Promise<void> {
+  if (indexesEnsured) return;
+  const col = getCollection();
+  await col.createIndex({ bookingId: 1 }, { unique: true });
+  await col.createIndex({ memberId: 1, startsAt: -1 });
+  await col.createIndex({ trainerId: 1, startsAt: -1 });
+  await col.createIndex({ status: 1, createdAt: 1 });
+  await col.createIndex({ stripePaymentIntentId: 1 }, { sparse: true });
+  indexesEnsured = true;
 }
 
 export async function createBooking(params: {
@@ -86,4 +105,40 @@ export async function listBookingsForUser(
 /** Bookings where this trainer profile is the coach (any status). */
 export async function listBookingsForTrainer(trainerId: string): Promise<Booking[]> {
   return getCollection().find({ trainerId }).sort({ startsAt: -1 }).toArray();
+}
+
+export async function getBookingByPaymentIntent(
+  stripePaymentIntentId: string
+): Promise<Booking | null> {
+  return getCollection().findOne({ stripePaymentIntentId });
+}
+
+/**
+ * Bookings stuck at `pending_payment` past the checkout window.
+ *
+ * A member who opens the PaymentSheet and then kills the app leaves the slot held
+ * with `available: false` forever, so these get swept and released.
+ */
+export async function listStalePendingBookings(cutoffIso: string): Promise<Booking[]> {
+  return getCollection()
+    .find({ status: 'pending_payment', createdAt: { $lt: cutoffIso } })
+    .toArray();
+}
+
+/** Past confirmed sessions, so bookings settle to `completed` on their own. */
+export async function listConfirmedBookingsEndedBefore(cutoffIso: string): Promise<Booking[]> {
+  return getCollection()
+    .find({ status: 'confirmed', endsAt: { $lt: cutoffIso } })
+    .toArray();
+}
+
+export async function hasActiveBookingBetween(
+  memberId: string,
+  trainerId: string
+): Promise<boolean> {
+  const count = await getCollection().countDocuments(
+    { memberId, trainerId, status: { $in: ['pending_payment', 'confirmed', 'completed'] } },
+    { limit: 1 }
+  );
+  return count > 0;
 }

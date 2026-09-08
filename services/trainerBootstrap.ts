@@ -80,10 +80,16 @@ const SEED_TRAINERS = [
   },
 ];
 
+/**
+ * Demo trainers are a development-only convenience.
+ *
+ * These five listings look real to a member — bookable name, gym, price, verified
+ * badge — so they must never reach a production database. Opting in now takes both
+ * a non-production NODE_ENV and an explicit flag.
+ */
 export function isTrainerSeedEnabled(): boolean {
-  const raw = process.env.SEED_TRAINERS_ON_STARTUP;
-  if (raw === undefined || raw === '') return true;
-  return raw.toLowerCase() !== 'false' && raw !== '0';
+  if (process.env.NODE_ENV === 'production') return false;
+  return process.env.SEED_TRAINERS_ON_STARTUP?.toLowerCase() === 'true';
 }
 
 export interface TrainerBootstrapResult {

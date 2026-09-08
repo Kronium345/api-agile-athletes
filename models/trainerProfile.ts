@@ -210,6 +210,21 @@ export async function getTrainersByIds(trainerIds: string[]): Promise<TrainerPro
     .toArray();
 }
 
+/**
+ * Same lookup ignoring `published`.
+ *
+ * Bookings and reviews still need the coach's name after they unpublish or pause
+ * their listing, which the published-only lookup hides.
+ */
+export async function getTrainerProfilesByIds(
+  trainerIds: string[]
+): Promise<TrainerProfile[]> {
+  if (!trainerIds.length) return [];
+  return getCollection()
+    .find({ trainerId: { $in: trainerIds } })
+    .toArray();
+}
+
 export async function recomputeTrainerRating(trainerId: string): Promise<void> {
   const { getReviewsForTrainer } = await import('./trainerReview.ts');
   const reviews = await getReviewsForTrainer(trainerId, 1000);

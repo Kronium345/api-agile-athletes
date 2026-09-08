@@ -6,7 +6,14 @@ import {
   type TrainerRequest,
 } from '../middleware/trainer.ts';
 import { listBookingsForTrainer } from '../models/booking.ts';
-import { listAvailableSlots, replaceTrainerSlots } from '../models/bookingSlot.ts';
+import {
+  addTrainerSlots,
+  deleteTrainerSlot,
+  listAvailableSlots,
+  listSlotsForTrainer,
+  pruneExpiredSlots,
+  replaceTrainerSlots,
+} from '../models/bookingSlot.ts';
 import {
   createTrainerLead,
   listLeadsForTrainer,
@@ -42,10 +49,12 @@ import {
   getOrCreateConnectAccount,
   getStripe,
 } from '../services/stripeConnect.ts';
+import { describeCancellationPolicy } from '../services/bookingPolicy.ts';
 import { matchTrainers } from '../services/trainerMatch.ts';
 import { geocodeUkPostcode, toGeoPoint } from '../utils/geocode.ts';
 import { routeParam } from '../utils/routeParams.ts';
 import { getDisplayName, toPublicUserCard } from '../utils/userDisplay.ts';
+import { toBookingSlotResponse } from '../utils/bookingResponse.ts';
 import { toTrainerDetail, toTrainerListItem } from '../utils/trainerResponse.ts';
 import trainerContentRoutes from './trainerContent.ts';
 
@@ -364,23 +373,128 @@ router.put('/profile', authenticate, requireTrainer, async (req: TrainerRequest,
   }
 });
 
-router.put(
-  '/availability',
+type SlotBody = { startsAt?: unknown; endsAt?: unknown; available?: unknown };
+
+/** Reject anything that isn't a future, well-ordered, sanely-sized session. */
+function parseSlots(
+  raw: unknown
+): { slots: Array<{ startsAt: string; endsAt: string }> } | { error: string } {
+  if (!Array.isArray(raw)) return { error: 'slots array is required' };
+  if (raw.length > 200) return { error: 'Too many slots (max 200)' };
+
+  const now = Date.now();
+  const slots: Array<{ startsAt: string; endsAt: string }> = [];
+
+  for (const entry of raw as SlotBody[]) {
+    if (typeof entry?.startsAt !== 'string' || typeof entry?.endsAt !== 'string') {
+      return { error: 'Each slot needs startsAt and endsAt ISO strings' };
+    }
+    const start = new Date(entry.startsAt);
+    const end = new Date(entry.endsAt);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+      return { error: 'Slot dates must be valid ISO timestamps' };
+    }
+    if (end.getTime() <= start.getTime()) {
+      return { error: 'Slot endsAt must be after startsAt' };
+    }
+    const minutes = (end.getTime() - start.getTime()) / 60000;
+    if (minutes < 15 || minutes > 480) {
+      return { error: 'Slots must be between 15 minutes and 8 hours' };
+    }
+    if (end.getTime() < now) {
+      return { error: 'Slots cannot be in the past' };
+    }
+    slots.push({ startsAt: start.toISOString(), endsAt: end.toISOString() });
+  }
+
+  // Overlapping slots would let two members book the same hour.
+  const sorted = [...slots].sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+  for (let i = 1; i < sorted.length; i += 1) {
+    if (sorted[i].startsAt < sorted[i - 1].endsAt) {
+      return { error: 'Slots cannot overlap' };
+    }
+  }
+
+  return { slots };
+}
+
+/** The trainer's own future slots, booked ones included, for the availability editor. */
+router.get(
+  '/me/availability',
   authenticate,
   requireTrainer,
   async (req: TrainerRequest, res: Response) => {
     try {
-      const { slots } = req.body as {
-        slots?: Array<{ startsAt: string; endsAt: string; available?: boolean }>;
-      };
-      if (!Array.isArray(slots)) {
-        return res.status(400).json({ success: false, error: 'slots array is required' });
-      }
-      const saved = await replaceTrainerSlots(req.trainerProfile!.trainerId, slots);
-      return res.json({ success: true, slots: saved });
+      const trainerId = req.trainerProfile!.trainerId;
+      await pruneExpiredSlots(trainerId);
+      const slots = await listSlotsForTrainer(trainerId);
+      return res.json({ success: true, slots: slots.map(toBookingSlotResponse) });
     } catch (error: unknown) {
-      console.error('PUT /trainers/availability error:', error);
-      return res.status(500).json({ success: false, error: 'Failed to update availability' });
+      console.error('GET /trainers/me/availability error:', error);
+      return res.status(500).json({ success: false, error: 'Failed to fetch availability' });
+    }
+  }
+);
+
+const putAvailability = async (req: TrainerRequest, res: Response) => {
+  try {
+    const parsed = parseSlots((req.body as { slots?: unknown })?.slots);
+    if ('error' in parsed) {
+      return res.status(400).json({ success: false, error: parsed.error });
+    }
+    const saved = await replaceTrainerSlots(req.trainerProfile!.trainerId, parsed.slots);
+    return res.json({ success: true, slots: saved.map(toBookingSlotResponse) });
+  } catch (error: unknown) {
+    console.error('PUT /trainers/availability error:', error);
+    return res.status(500).json({ success: false, error: 'Failed to update availability' });
+  }
+};
+
+router.put('/availability', authenticate, requireTrainer, putAvailability);
+router.put('/me/availability', authenticate, requireTrainer, putAvailability);
+
+/** Append slots without disturbing what's already published. */
+router.post(
+  '/me/availability',
+  authenticate,
+  requireTrainer,
+  async (req: TrainerRequest, res: Response) => {
+    try {
+      const parsed = parseSlots((req.body as { slots?: unknown })?.slots);
+      if ('error' in parsed) {
+        return res.status(400).json({ success: false, error: parsed.error });
+      }
+      const saved = await addTrainerSlots(req.trainerProfile!.trainerId, parsed.slots);
+      return res.status(201).json({ success: true, slots: saved.map(toBookingSlotResponse) });
+    } catch (error: unknown) {
+      console.error('POST /trainers/me/availability error:', error);
+      return res.status(500).json({ success: false, error: 'Failed to add availability' });
+    }
+  }
+);
+
+router.delete(
+  '/me/availability/:slotId',
+  authenticate,
+  requireTrainer,
+  async (req: TrainerRequest, res: Response) => {
+    try {
+      const slotId = routeParam(req.params.slotId);
+      const outcome = await deleteTrainerSlot(req.trainerProfile!.trainerId, slotId);
+      if (outcome === 'missing') {
+        return res.status(404).json({ success: false, error: 'Slot not found' });
+      }
+      if (outcome === 'booked') {
+        return res.status(409).json({
+          success: false,
+          error: 'That slot is booked — cancel the booking first',
+        });
+      }
+      const slots = await listSlotsForTrainer(req.trainerProfile!.trainerId);
+      return res.json({ success: true, slots: slots.map(toBookingSlotResponse) });
+    } catch (error: unknown) {
+      console.error('DELETE /trainers/me/availability error:', error);
+      return res.status(500).json({ success: false, error: 'Failed to remove slot' });
     }
   }
 );
@@ -563,8 +677,20 @@ router.get('/:id/availability', async (req, res: Response) => {
     if (!trainer?.published) {
       return res.status(404).json({ success: false, error: 'Trainer not found' });
     }
+    await pruneExpiredSlots(trainerId);
     const slots = await listAvailableSlots(trainerId);
-    return res.json({ success: true, slots });
+    return res.json({
+      success: true,
+      slots: slots.map(toBookingSlotResponse),
+      // The booking screen prices from this instead of assuming a flat rate.
+      sessionPricePence: Math.round((trainer.priceFrom || 50) * 100),
+      currency: 'gbp',
+      priceUnit: trainer.priceUnit,
+      acceptsPayments: Boolean(
+        trainer.stripeConnectOnboarded && trainer.chargesEnabled && trainer.stripeConnectAccountId
+      ),
+      policy: describeCancellationPolicy(),
+    });
   } catch (error: unknown) {
     console.error('GET availability error:', error);
     return res.status(500).json({ success: false, error: 'Failed to fetch availability' });
