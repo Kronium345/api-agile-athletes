@@ -129,6 +129,23 @@ export async function updateTrainerProfile(
   return getTrainerProfileByUserId(userId);
 }
 
+/** Drop Connect linkage so the trainer can onboard again (e.g. after test/live switch). */
+export async function clearTrainerStripeConnect(userId: string): Promise<TrainerProfile | null> {
+  await getCollection().updateOne(
+    { userId },
+    {
+      $unset: { stripeConnectAccountId: '' },
+      $set: {
+        stripeConnectOnboarded: false,
+        chargesEnabled: false,
+        payoutsEnabled: false,
+        updatedAt: new Date().toISOString(),
+      },
+    }
+  );
+  return getTrainerProfileByUserId(userId);
+}
+
 export async function updateTrainerProfileById(
   trainerId: string,
   updates: Partial<Omit<TrainerProfile, 'trainerId' | 'userId' | 'createdAt'>>
