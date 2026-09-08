@@ -19,6 +19,19 @@ export interface TrainerListItem {
   reviewCount: number;
   distanceKm?: number;
   stripeConnectOnboarded?: boolean;
+  latitude?: number;
+  longitude?: number;
+}
+
+function coordsFromProfile(profile: TrainerProfile): {
+  latitude?: number;
+  longitude?: number;
+} {
+  const coords = profile.location?.coordinates;
+  if (!coords || coords.length < 2) return {};
+  const [lng, lat] = coords;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return {};
+  return { latitude: lat, longitude: lng };
 }
 
 export function toTrainerListItem(
@@ -44,6 +57,7 @@ export function toTrainerListItem(
     reviewCount: profile.reviewCount,
     distanceKm: extras?.distanceKm,
     stripeConnectOnboarded: profile.stripeConnectOnboarded,
+    ...coordsFromProfile(profile),
   };
 }
 
