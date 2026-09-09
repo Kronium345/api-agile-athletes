@@ -143,40 +143,94 @@ router.post('/bookings/sweep', async (_req: Request, res: Response) => {
  *
  * The seeder is off now, but any database it already ran against still holds those
  * five fake listings, and they would appear to real members as bookable coaches.
+ * Matches authProvider:seed and seed @example.local users tied to known names.
  */
 router.post('/trainers/purge-seed', async (_req: Request, res: Response) => {
   try {
     const db = getMongoClient().db(getMongoDbName());
-    const seeded = await db
-      .collection('trainer_profiles')
-      .find({ stripeConnectOnboarded: { $ne: true } })
-      .toArray();
+    const seedDisplayNames = [
+      'Alex Morgan',
+      'Jordan Lee',
+      'Sam Patel',
+      'Taylor Brooks',
+      'Casey Wright',
+    ];
 
     const seedUsers = await db
       .collection('users')
-      .find({ authProvider: 'seed' })
+      .find({
+        $or: [
+          { authProvider: 'seed' },
+          { email: /@example\.local$/i },
+        ],
+      })
       .toArray();
     const seedUserIds = new Set(seedUsers.map((u) => u.userId as string));
 
-    const seedTrainerIds = seeded
-      .filter((t) => seedUserIds.has(t.userId as string))
-      .map((t) => t.trainerId as string);
+    const candidates = await db
+      .collection('trainer_profiles')
+      .find({
+        $or: [
+          { userId: { $in: [...seedUserIds] } },
+          { displayName: { $in: seedDisplayNames } },
+        ],
+      })
+      .toArray();
 
-    const trainersDeleted = seedTrainerIds.length
-      ? (await db
-          .collection('trainer_profiles')
-          .deleteMany({ trainerId: { $in: seedTrainerIds } })).deletedCount
+    const seedTrainers = candidates.filter(
+      (t) =>
+        seedUserIds.has(t.userId as string) ||
+        (seedDisplayNames.includes(t.displayName as string) &&
+          t.stripeConnectOnboarded !== true),
+    );
+    // Only delete name-matched profiles when the linked user is clearly a seed.
+    const safeTrainers = seedTrainers.filter((t) => seedUserIds.has(t.userId as string));
+    const seedTrainerIds = safeTrainers.map((t) => t.trainerId as string);
+    const relatedUserIds = [...seedUserIds];
+
+    const slotsDeleted = seedTrainerIds.length
+      ? (
+          await db
+            .collection('booking_slots')
+            .deleteMany({ trainerId: { $in: seedTrainerIds } })
+        ).deletedCount
       : 0;
-    const usersDeleted = (
-      await db.collection('users').deleteMany({ authProvider: 'seed' })
-    ).deletedCount;
+    const reviewsDeleted = seedTrainerIds.length
+      ? (
+          await db
+            .collection('trainer_reviews')
+            .deleteMany({ trainerId: { $in: seedTrainerIds } })
+        ).deletedCount
+      : 0;
+    const trainersDeleted = seedTrainerIds.length
+      ? (
+          await db
+            .collection('trainer_profiles')
+            .deleteMany({ trainerId: { $in: seedTrainerIds } })
+        ).deletedCount
+      : 0;
+    const usersDeleted = relatedUserIds.length
+      ? (
+          await db
+            .collection('users')
+            .deleteMany({ userId: { $in: relatedUserIds } })
+        ).deletedCount
+      : 0;
 
-    console.log('[admin] purged seed trainers:', { trainersDeleted, usersDeleted });
+    console.log('[admin] purged seed trainers:', {
+      trainersDeleted,
+      usersDeleted,
+      slotsDeleted,
+      reviewsDeleted,
+    });
     return res.json({
       success: true,
       trainersDeleted,
       usersDeleted,
+      slotsDeleted,
+      reviewsDeleted,
       trainerIds: seedTrainerIds,
+      names: safeTrainers.map((t) => t.displayName),
     });
   } catch (error: unknown) {
     console.error('POST /admin/trainers/purge-seed error:', error);
@@ -206,7 +260,13 @@ router.get('/marketplace/health', async (_req: Request, res: Response) => {
       success: true,
       stripe: {
         configured: Boolean(stripeKey),
-        mode: stripeKey.startsWith('sk_live') ? 'live' : stripeKey ? 'test' : 'none',
+        mode: stripeKey.startsWith('sk_live')
+          ? 'live'
+          : stripeKey.startsWith('sk_test')
+            ? 'test'
+            : stripeKey
+              ? 'unknown'
+              : 'none',
         webhookConfigured: Boolean(process.env.STRIPE_WEBHOOK_SECRET?.trim()),
       },
       commissionPercent: getPlatformCommissionPercent(),

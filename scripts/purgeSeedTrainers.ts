@@ -3,8 +3,8 @@
  *
  * Seeded coaches are indistinguishable from real ones in the app — published,
  * verified, priced — so any database that ever ran the seeder needs them gone
- * before real members browse it. Seed users are tagged `authProvider: 'seed'`,
- * which is what this matches on.
+ * before real members browse it. Matches `authProvider: 'seed'` and
+ * `@example.local` users (how the seeder tagged them).
  *
  * Run: npm run purge:trainers          (dry run, prints what it would delete)
  *      npm run purge:trainers -- --yes (actually delete)
@@ -17,7 +17,12 @@ async function main() {
   await connectToMongo();
 
   const db = getMongoClient().db(getMongoDbName());
-  const seedUsers = await db.collection('users').find({ authProvider: 'seed' }).toArray();
+  const seedUsers = await db
+    .collection('users')
+    .find({
+      $or: [{ authProvider: 'seed' }, { email: /@example\.local$/i }],
+    })
+    .toArray();
   const seedUserIds = seedUsers.map((u) => u.userId as string);
 
   const seedTrainers = seedUserIds.length
@@ -50,7 +55,9 @@ async function main() {
         .collection('trainer_profiles')
         .deleteMany({ trainerId: { $in: seedTrainerIds } })
     : { deletedCount: 0 };
-  const users = await db.collection('users').deleteMany({ authProvider: 'seed' });
+  const users = seedUserIds.length
+    ? await db.collection('users').deleteMany({ userId: { $in: seedUserIds } })
+    : { deletedCount: 0 };
 
   console.log('[purge] done:', {
     profiles: profiles.deletedCount,

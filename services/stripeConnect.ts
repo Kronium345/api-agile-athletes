@@ -17,6 +17,31 @@ export function getStripe(): Stripe | null {
   return stripeClient;
 }
 
+/** `live` | `test` | `none` — used to diagnose mode mismatches after key switches. */
+export function getStripeSecretMode(): 'live' | 'test' | 'none' {
+  const key = process.env.STRIPE_SECRET_KEY?.trim() || '';
+  if (key.startsWith('sk_live')) return 'live';
+  if (key.startsWith('sk_test')) return 'test';
+  return 'none';
+}
+
+/**
+ * Stripe returns this when a PaymentIntent id from the other mode is used.
+ * Test PIs cannot be refunded with a live key (and vice versa).
+ */
+export function stripePaymentModeMismatch(
+  err: unknown,
+): 'test_object_live_key' | 'live_object_test_key' | null {
+  const msg = String((err as { message?: string })?.message ?? '');
+  if (/exists in test mode/i.test(msg) && /live mode key/i.test(msg)) {
+    return 'test_object_live_key';
+  }
+  if (/exists in live mode/i.test(msg) && /test mode key/i.test(msg)) {
+    return 'live_object_test_key';
+  }
+  return null;
+}
+
 export function getPlatformCommissionPercent(): number {
   return Number(process.env.PLATFORM_COMMISSION_PERCENT || 10);
 }

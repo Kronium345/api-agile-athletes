@@ -24,6 +24,7 @@ import {
   createBookingPaymentIntent,
   getPlatformCommissionPercent,
   getStripe,
+  stripePaymentModeMismatch,
 } from '../services/stripeConnect.ts';
 import { toBookingResponse } from '../utils/bookingResponse.ts';
 import { routeParam } from '../utils/routeParams.ts';
@@ -295,11 +296,28 @@ router.post('/:id/cancel', authenticate, async (req: AuthenticatedRequest, res: 
           refundedPence = refund.amount ?? decision.refundPence;
         }
       } catch (refundErr) {
+        const mismatch = stripePaymentModeMismatch(refundErr);
         console.error('[bookings] refund failed:', (refundErr as Error).message);
-        return res.status(502).json({
-          success: false,
-          error: 'Could not process the refund — no changes were made. Please try again.',
-        });
+
+        // Test PaymentIntents cannot be refunded with a live key (common after a
+        // Stripe key switch). There was never live money, so cancel locally.
+        if (mismatch === 'test_object_live_key') {
+          console.warn(
+            '[bookings] cancelling locally — PaymentIntent is test-mode but STRIPE_SECRET_KEY is live',
+          );
+          refundedPence = 0;
+        } else if (mismatch === 'live_object_test_key') {
+          return res.status(502).json({
+            success: false,
+            error:
+              'This booking was paid in live Stripe mode, but the server is using a test key. Update STRIPE_SECRET_KEY to sk_live_… and try again.',
+          });
+        } else {
+          return res.status(502).json({
+            success: false,
+            error: 'Could not process the refund — no changes were made. Please try again.',
+          });
+        }
       }
     }
 
