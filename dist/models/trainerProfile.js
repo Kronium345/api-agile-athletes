@@ -55,6 +55,19 @@ export async function updateTrainerProfile(userId, updates) {
     await getCollection().updateOne({ userId }, { $set: updateDoc });
     return getTrainerProfileByUserId(userId);
 }
+/** Drop Connect linkage so the trainer can onboard again (e.g. after test/live switch). */
+export async function clearTrainerStripeConnect(userId) {
+    await getCollection().updateOne({ userId }, {
+        $unset: { stripeConnectAccountId: '' },
+        $set: {
+            stripeConnectOnboarded: false,
+            chargesEnabled: false,
+            payoutsEnabled: false,
+            updatedAt: new Date().toISOString(),
+        },
+    });
+    return getTrainerProfileByUserId(userId);
+}
 export async function updateTrainerProfileById(trainerId, updates) {
     const updateDoc = { ...updates, updatedAt: new Date().toISOString() };
     await getCollection().updateOne({ trainerId }, { $set: updateDoc });
@@ -116,6 +129,19 @@ export async function getTrainersByIds(trainerIds) {
         return [];
     return getCollection()
         .find({ trainerId: { $in: trainerIds }, published: true })
+        .toArray();
+}
+/**
+ * Same lookup ignoring `published`.
+ *
+ * Bookings and reviews still need the coach's name after they unpublish or pause
+ * their listing, which the published-only lookup hides.
+ */
+export async function getTrainerProfilesByIds(trainerIds) {
+    if (!trainerIds.length)
+        return [];
+    return getCollection()
+        .find({ trainerId: { $in: trainerIds } })
         .toArray();
 }
 export async function recomputeTrainerRating(trainerId) {

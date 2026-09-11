@@ -17,6 +17,12 @@ import { ensureFitnessGroupIndexes } from "./models/fitnessGroup.js";
 import { ensureStepHistoryIndexes } from "./models/stepHistory.js";
 import { ensurePerformanceCheckinIndexes } from "./models/performanceCheckin.js";
 import { ensureTrainerReviewIndexes } from "./models/trainerReview.js";
+import { ensureBookingIndexes } from "./models/booking.js";
+import { ensureBookingSlotIndexes } from "./models/bookingSlot.js";
+import { startBookingSweeper } from "./services/bookingSweeper.js";
+import { isAdminApiConfigured } from "./middleware/adminKey.js";
+import { describeCancellationPolicy } from "./services/bookingPolicy.js";
+import { getPlatformCommissionPercent, getStripe } from "./services/stripeConnect.js";
 import analyzeFoodRoutes from "./routes/analyzeFood.js";
 import aiChatRoutes from "./routes/aiChat.js";
 import activityRoutes from "./routes/activity.js";
@@ -32,6 +38,7 @@ import historyRoutes from "./routes/history.js";
 import stepsRoutes from "./routes/steps.js";
 import userRoutes from "./routes/user.js";
 import userStatsRoutes from "./routes/userStats.js";
+import adminRoutes from "./routes/admin.js";
 import bookingsRoutes from "./routes/bookings.js";
 import communityRoutes from "./routes/community.js";
 import stripeWebhookRoutes from "./routes/stripeWebhook.js";
@@ -83,10 +90,23 @@ app.use('/workflow', workflowRoutes);
 app.use('/activity', activityRoutes);
 app.use('/trainers', trainersRoutes);
 app.use('/bookings', bookingsRoutes);
+app.use('/admin', adminRoutes);
 app.use('/community', communityRoutes);
 app.use('/performance', performanceRoutes);
 app.use('/recovery', recoveryRoutes);
 app.use('/uploads', express.static('uploads'));
+/**
+ * Food thumbnails, served from our own origin.
+ *
+ * Serving these ourselves is what makes them work on Android: Wikimedia answers 403
+ * to the User-Agent React Native's image loader sends, which is why these images had
+ * to be proxied while they lived upstream.
+ *
+ * Cached for a week with ETag revalidation rather than marked immutable, since the
+ * filenames are concept names and a rebuilt image reuses its path.
+ * Attribution for every file is in public/food-images/credits.json.
+ */
+app.use('/food-images', express.static('public/food-images', { maxAge: '7d' }));
 app.use((err, req, res, next) => {
     console.error('Error:', err);
     res.status(500).json({
@@ -107,6 +127,8 @@ async function startServer() {
         await ensureUserIndexes();
         await ensureTrainerProfileIndexes();
         await ensureTrainerReviewIndexes();
+        await ensureBookingIndexes();
+        await ensureBookingSlotIndexes();
         await ensureFitnessGroupIndexes();
         await ensureStepHistoryIndexes();
         await ensurePerformanceCheckinIndexes();
@@ -129,6 +151,31 @@ async function startServer() {
             readyForQuizUi: quizStatus.readyForQuizUi,
             readyForPredict: quizStatus.readyForPredict,
         });
+        /**
+         * Marketplace readiness, logged loudly because a missing key here means the app
+         * shows "Book" buttons that cannot take a payment.
+         */
+        const stripeSecret = process.env.STRIPE_SECRET_KEY?.trim() || '';
+        const stripeMode = stripeSecret.startsWith('sk_live')
+            ? 'live'
+            : stripeSecret
+                ? 'test'
+                : 'not configured';
+        console.log('[marketplace] payments:', {
+            stripe: stripeMode,
+            stripeClientReady: Boolean(getStripe()),
+            webhookSecret: Boolean(process.env.STRIPE_WEBHOOK_SECRET?.trim()),
+            commissionPercent: getPlatformCommissionPercent(),
+            cancellationWindowHours: describeCancellationPolicy().windowHours,
+            adminApi: isAdminApiConfigured(),
+        });
+        if (!stripeSecret) {
+            console.warn('[marketplace] STRIPE_SECRET_KEY missing — POST /bookings will return 503 and no session can be paid for');
+        }
+        if (!process.env.STRIPE_WEBHOOK_SECRET?.trim()) {
+            console.warn('[marketplace] STRIPE_WEBHOOK_SECRET missing — bookings will only confirm via the app calling /bookings/:id/confirm');
+        }
+        startBookingSweeper();
         // PT mock seed disabled — re-enable when frontend uses live trainer data
         // const trainerSeed = await ensureTrainerDataSeeded();
         // console.log('[trainers] PT Network seed:', {

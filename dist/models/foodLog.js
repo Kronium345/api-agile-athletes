@@ -1,5 +1,6 @@
 import { getMongoClient, getMongoDbName } from "../config/mongoClient.js";
 import { endOfDay, parseYyyyMmDd, startOfDay } from "../utils/dateRanges.js";
+import { sanitizeImageUrl } from "../utils/foodImageUrl.js";
 const FOOD_LOG_TABLE = process.env.MONGO_FOOD_LOG_COLLECTION || 'food_logs';
 function getFoodLogCollection() {
     const client = getMongoClient();
@@ -10,6 +11,7 @@ function serializeLog(doc) {
         ...doc,
         _id: doc._id != null ? String(doc._id) : undefined,
         loggedAt: doc.loggedAt instanceof Date ? doc.loggedAt.toISOString() : doc.loggedAt,
+        imageUrl: sanitizeImageUrl(doc.imageUrl),
     };
 }
 async function createFoodLog(entry) {

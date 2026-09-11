@@ -1,5 +1,5 @@
 import Stripe from 'stripe';
-import { getTrainerProfileByUserId, updateTrainerProfile, } from "../models/trainerProfile.js";
+import { clearTrainerStripeConnect, getTrainerProfileByUserId, updateTrainerProfile, } from "../models/trainerProfile.js";
 let stripeClient = null;
 export function getStripe() {
     const key = process.env.STRIPE_SECRET_KEY?.trim();
@@ -9,6 +9,29 @@ export function getStripe() {
         stripeClient = new Stripe(key);
     }
     return stripeClient;
+}
+/** `live` | `test` | `none` — used to diagnose mode mismatches after key switches. */
+export function getStripeSecretMode() {
+    const key = process.env.STRIPE_SECRET_KEY?.trim() || '';
+    if (key.startsWith('sk_live'))
+        return 'live';
+    if (key.startsWith('sk_test'))
+        return 'test';
+    return 'none';
+}
+/**
+ * Stripe returns this when a PaymentIntent id from the other mode is used.
+ * Test PIs cannot be refunded with a live key (and vice versa).
+ */
+export function stripePaymentModeMismatch(err) {
+    const msg = String(err?.message ?? '');
+    if (/exists in test mode/i.test(msg) && /live mode key/i.test(msg)) {
+        return 'test_object_live_key';
+    }
+    if (/exists in live mode/i.test(msg) && /test mode key/i.test(msg)) {
+        return 'live_object_test_key';
+    }
+    return null;
 }
 export function getPlatformCommissionPercent() {
     return Number(process.env.PLATFORM_COMMISSION_PERCENT || 10);
@@ -21,21 +44,47 @@ export async function getOrCreateConnectAccount(profile) {
     if (!stripe)
         throw new Error('Stripe is not configured');
     if (profile.stripeConnectAccountId) {
-        return profile.stripeConnectAccountId;
+        // Verify the stored account still belongs to this platform/mode. A live acct_
+        // left over after switching to sk_test_ (or Connect not enabled) must be cleared.
+        try {
+            await stripe.accounts.retrieve(profile.stripeConnectAccountId);
+            return profile.stripeConnectAccountId;
+        }
+        catch (error) {
+            const err = error;
+            if (err.code === 'platform_account_required') {
+                throw new Error('Enable Stripe Connect on your platform account first: https://dashboard.stripe.com/settings/connect');
+            }
+            console.warn('[stripe] clearing stale Connect account', profile.stripeConnectAccountId, err.code || err.message);
+            await clearTrainerStripeConnect(profile.userId);
+        }
     }
-    const account = await stripe.accounts.create({
-        type: 'express',
-        country: 'GB',
-        capabilities: {
-            card_payments: { requested: true },
-            transfers: { requested: true },
-        },
-        metadata: { trainerId: profile.trainerId, userId: profile.userId },
-    });
-    await updateTrainerProfile(profile.userId, {
-        stripeConnectAccountId: account.id,
-    });
-    return account.id;
+    try {
+        const account = await stripe.accounts.create({
+            type: 'express',
+            country: 'GB',
+            capabilities: {
+                card_payments: { requested: true },
+                transfers: { requested: true },
+            },
+            metadata: { trainerId: profile.trainerId, userId: profile.userId },
+        });
+        await updateTrainerProfile(profile.userId, {
+            stripeConnectAccountId: account.id,
+        });
+        return account.id;
+    }
+    catch (error) {
+        const err = error;
+        if (err.code === 'platform_account_required') {
+            throw new Error('Enable Stripe Connect on your platform account first: https://dashboard.stripe.com/settings/connect');
+        }
+        // New Stripe platforms block Accounts v1 create unless this feature is on.
+        if (/Accounts v1|feat_accounts_v1_support|\/v2\/core\/accounts/i.test(err.message || '')) {
+            throw new Error('Enable Accounts v1 support in Stripe (or migrate to Accounts v2): https://dashboard.stripe.com/settings/features/feat_accounts_v1_support');
+        }
+        throw error;
+    }
 }
 export async function createAccountLink(accountId) {
     const stripe = getStripe();
@@ -63,30 +112,60 @@ export async function getConnectStatus(userId) {
             payoutsEnabled: Boolean(profile.payoutsEnabled),
         };
     }
-    const account = await stripe.accounts.retrieve(profile.stripeConnectAccountId);
-    const chargesEnabled = Boolean(account.charges_enabled);
-    const payoutsEnabled = Boolean(account.payouts_enabled);
-    const onboarded = chargesEnabled && payoutsEnabled;
-    if (onboarded !== profile.stripeConnectOnboarded ||
-        chargesEnabled !== profile.chargesEnabled ||
-        payoutsEnabled !== profile.payoutsEnabled) {
-        await updateTrainerProfile(userId, {
-            stripeConnectOnboarded: onboarded,
-            chargesEnabled,
-            payoutsEnabled,
-        });
-    }
-    let dashboardUrl;
-    if (onboarded) {
-        try {
-            const loginLink = await stripe.accounts.createLoginLink(profile.stripeConnectAccountId);
-            dashboardUrl = loginLink.url;
+    try {
+        const account = await stripe.accounts.retrieve(profile.stripeConnectAccountId);
+        const chargesEnabled = Boolean(account.charges_enabled);
+        const payoutsEnabled = Boolean(account.payouts_enabled);
+        const onboarded = chargesEnabled && payoutsEnabled;
+        if (onboarded !== profile.stripeConnectOnboarded ||
+            chargesEnabled !== profile.chargesEnabled ||
+            payoutsEnabled !== profile.payoutsEnabled) {
+            await updateTrainerProfile(userId, {
+                stripeConnectOnboarded: onboarded,
+                chargesEnabled,
+                payoutsEnabled,
+            });
         }
-        catch {
-            // login links may fail for incomplete accounts
+        let dashboardUrl;
+        if (onboarded) {
+            try {
+                const loginLink = await stripe.accounts.createLoginLink(profile.stripeConnectAccountId);
+                dashboardUrl = loginLink.url;
+            }
+            catch {
+                // login links may fail for incomplete accounts
+            }
         }
+        return { onboarded, chargesEnabled, payoutsEnabled, dashboardUrl };
     }
-    return { onboarded, chargesEnabled, payoutsEnabled, dashboardUrl };
+    catch (error) {
+        const err = error;
+        console.warn('[stripe] getConnectStatus failed:', err.code || err.message);
+        // Fall back to what we already stored so the screen still loads.
+        const fallback = {
+            onboarded: profile.stripeConnectOnboarded,
+            chargesEnabled: Boolean(profile.chargesEnabled),
+            payoutsEnabled: Boolean(profile.payoutsEnabled),
+        };
+        if (err.code === 'platform_account_required') {
+            return {
+                ...fallback,
+                connectError: 'This Stripe account is not set up as a Connect platform yet. Enable Connect in the Stripe Dashboard (Settings → Connect), then try again.',
+            };
+        }
+        if (err.code === 'account_invalid' ||
+            err.code === 'resource_missing' ||
+            /no such account/i.test(err.message || '')) {
+            return {
+                ...fallback,
+                connectError: 'The saved Connect account does not match this Stripe mode (test vs live). Reconnect Stripe from the app.',
+            };
+        }
+        return {
+            ...fallback,
+            connectError: err.message || 'Could not refresh Stripe Connect status',
+        };
+    }
 }
 export async function syncConnectAccountFromWebhook(account) {
     const trainerId = account.metadata?.trainerId;

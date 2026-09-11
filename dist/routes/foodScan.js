@@ -4,6 +4,8 @@ import { createFoodScan, deleteFoodScan, findScansInRange, getFoodScanById, getF
 import { stripDataUrlPrefix } from "../services/clarifaiClient.js";
 import { analyzeImage, foodKeywords, getNutritionForFoodName, hasTrustedPrimaryNutrition, isFoodScanResult, mapFoodItemForResponse, nutrientsWithAliases, searchFoodNutrition, } from "../services/foodService.js";
 import { buildFoodScanApiPayload } from "../services/foodScanResponse.js";
+import { openFoodImageStream } from "../services/foodImageService.js";
+import { attachFoodImages, diversifyByFoodImage, resolveFoodImageUrl } from "../services/foodImageResolver.js";
 import { foodAnalysisErrorToHttp, isFoodAnalysisServiceError, } from "../utils/foodAnalysisErrors.js";
 import { endOfDay, endOfMonth, endOfWeek, formatYyyyMmDd, parseYyyyMmDd, startOfDay, startOfMonth, startOfWeek, } from "../utils/dateRanges.js";
 import { routeParam } from "../utils/routeParams.js";
@@ -12,8 +14,15 @@ function mapFoodItemsForResponse(items) {
     return items.map((item) => ({
         ...item,
         nutrients: item.nutrients ? nutrientsWithAliases(item.nutrients) : null,
+        // Always the catalog path, overriding any upstream URL stored on older scans.
+        imageUrl: resolveFoodImageUrl(item.name) ?? null,
     }));
 }
+/**
+ * Thumbnails are derived from the food name on read, so scans saved before food
+ * images existed get one too. The catalog lookup is in-process, so this costs
+ * nothing per item and needs no batching.
+ */
 function mapScanForResponse(scan) {
     if (!scan)
         return null;
@@ -21,6 +30,25 @@ function mapScanForResponse(scan) {
     return {
         ...serialized,
         foodItems: mapFoodItemsForResponse(scan.foodItems),
+    };
+}
+function mapScansForResponse(scans) {
+    return scans.map((scan) => mapScanForResponse(scan));
+}
+function mapOneScanForResponse(scan) {
+    return mapScanForResponse(scan);
+}
+/** Adds thumbnails to the primary, alternates, and items of a vision analysis. */
+function attachAnalysisImages(analysis) {
+    const withImage = (item) => {
+        const imageUrl = resolveFoodImageUrl(item.name);
+        return imageUrl ? { ...item, imageUrl } : item;
+    };
+    return {
+        ...analysis,
+        primary: analysis.primary ? withImage(analysis.primary) : null,
+        alternates: analysis.alternates.map(withImage),
+        foodItems: analysis.foodItems.map(withImage),
     };
 }
 function resolveUserIdFilter(req) {
@@ -35,12 +63,46 @@ router.post('/', async (req, res) => {
         return res.status(400).json({ message: 'User ID is required' });
     }
     try {
-        const saved = await createFoodScan(userId, foodItems || []);
-        return res.status(201).json(mapScanForResponse(saved));
+        const withImages = attachFoodImages(foodItems || []);
+        const saved = await createFoodScan(userId, withImages);
+        return res.status(201).json(mapOneScanForResponse(saved));
     }
     catch (error) {
         const err = error;
         return res.status(500).json({ message: 'Error creating food scan', error: err.message });
+    }
+});
+/**
+ * Streams a food thumbnail through this API.
+ *
+ * Upstream hosts are not usable directly from the app: Wikimedia answers 403 to
+ * the User-Agent React Native's Android image loader sends. This mirrors the
+ * exercise GIF proxy so the client only ever loads images from our own origin.
+ *
+ * Declared before the `/:userId` routes so it is not swallowed by them.
+ */
+router.get('/image', async (req, res) => {
+    const src = typeof req.query.src === 'string' ? req.query.src.trim() : '';
+    const name = typeof req.query.name === 'string' ? req.query.name.trim() : '';
+    if (!src && !name) {
+        return res.status(400).json({ message: 'Query parameter src or name is required' });
+    }
+    try {
+        const image = await openFoodImageStream({ src, name });
+        if (!image) {
+            // No image for this food — the client falls back to its placeholder tile.
+            return res.status(404).json({ message: 'No image for that food' });
+        }
+        res.setHeader('Content-Type', image.contentType);
+        res.setHeader('Cache-Control', 'public, max-age=604800');
+        image.stream.pipe(res);
+    }
+    catch (error) {
+        const err = error;
+        console.log(`[food-image] proxy failed for ${name || src}:`, err.message);
+        if (!res.headersSent) {
+            res.status(404).json({ message: 'Image not available' });
+        }
     }
 });
 router.get('/search', async (req, res) => {
@@ -49,14 +111,18 @@ router.get('/search', async (req, res) => {
         if (!query || !String(query).trim()) {
             return res.status(400).json({ message: 'Query parameter q (or query) is required' });
         }
-        const limit = Math.min(Number(req.query.limit) || 8, 20);
-        const results = await searchFoodNutrition(String(query).trim(), limit);
+        // Prefer distinct thumbnails in the list. FitVete returns many nutrition
+        // variants that share one catalog image; over-fetch then keep one row per image.
+        const limit = Math.min(Number(req.query.limit) || 4, 8);
+        const fetchLimit = Math.min(Math.max(limit * 4, 12), 24);
+        const results = diversifyByFoodImage(await searchFoodNutrition(String(query).trim(), fetchLimit), limit);
         return res.status(200).json({
             query: String(query).trim(),
             results: results.map((r) => ({
                 name: r.name,
                 fdcId: r.fdcId,
                 nutrients: r.nutrients,
+                imageUrl: resolveFoodImageUrl(r.name) ?? null,
             })),
         });
     }
@@ -79,12 +145,13 @@ router.post('/confirm', async (req, res) => {
                 message: 'No nutrition data found for that food name. Try a different search.',
             });
         }
-        const saved = await createFoodScan(userId, [primary]);
-        const mapped = mapScanForResponse(saved);
+        const [primaryWithImage] = attachFoodImages([primary]);
+        const saved = await createFoodScan(userId, [primaryWithImage]);
+        const mapped = mapOneScanForResponse(saved);
         return res.status(201).json({
             ...mapped,
-            primary: mapFoodItemForResponse(primary),
-            foodItems: [mapFoodItemForResponse(primary)],
+            primary: mapFoodItemForResponse(primaryWithImage),
+            foodItems: [mapFoodItemForResponse(primaryWithImage)],
             identificationQuality: 'high',
             needsManualSelection: false,
         });
@@ -101,14 +168,15 @@ router.post('/analyze', async (req, res) => {
     }
     try {
         const imageBase64 = stripDataUrlPrefix(imagePath);
-        const analysis = await analyzeImage(imageBase64);
-        if (!isFoodScanResult(analysis)) {
+        const rawAnalysis = await analyzeImage(imageBase64);
+        if (!isFoodScanResult(rawAnalysis)) {
             return res.status(422).json({
                 success: false,
-                message: analysis.identificationMessage ||
+                message: rawAnalysis.identificationMessage ||
                     'Could not identify food in the image. Try another photo.',
             });
         }
+        const analysis = attachAnalysisImages(rawAnalysis);
         const payload = buildFoodScanApiPayload(analysis);
         if (!hasTrustedPrimaryNutrition(analysis)) {
             return res.status(200).json({
@@ -120,7 +188,7 @@ router.post('/analyze', async (req, res) => {
             });
         }
         const saved = await createFoodScan(userId, [analysis.primary]);
-        const mapped = mapScanForResponse(saved);
+        const mapped = mapOneScanForResponse(saved);
         return res.status(201).json({
             success: true,
             saved: true,
@@ -155,7 +223,7 @@ router.get('/scans/month/:year/:month', async (req, res) => {
         const scans = await findScansInRange(start, end, userId);
         return res.json({
             totalScans: scans.length,
-            scans: scans.map((s) => mapScanForResponse(s)),
+            scans: mapScansForResponse(scans),
         });
     }
     catch (error) {
@@ -169,7 +237,7 @@ router.get('/scans/week', async (req, res) => {
         const scans = await findScansInRange(startOfWeek(), endOfWeek(), userId);
         return res.json({
             totalScans: scans.length,
-            scans: scans.map((s) => mapScanForResponse(s)),
+            scans: mapScansForResponse(scans),
         });
     }
     catch (error) {
@@ -184,7 +252,7 @@ router.get('/scans/today', async (req, res) => {
         const scans = await findScansInRange(startOfDay(today), endOfDay(today), userId);
         return res.json({
             totalScans: scans.length,
-            scans: scans.map((s) => mapScanForResponse(s)),
+            scans: mapScansForResponse(scans),
         });
     }
     catch (error) {
@@ -200,7 +268,7 @@ router.get('/scans/date/:date', async (req, res) => {
         }
         const userId = resolveUserIdFilter(req);
         const scans = await findScansInRange(startOfDay(day), endOfDay(day), userId);
-        return res.json({ scans: scans.map((s) => mapScanForResponse(s)) });
+        return res.json({ scans: mapScansForResponse(scans) });
     }
     catch (error) {
         const err = error;
@@ -210,18 +278,19 @@ router.get('/scans/date/:date', async (req, res) => {
 router.get('/scans/last-three-days', async (req, res) => {
     try {
         const userId = resolveUserIdFilter(req);
-        const data = [];
+        const days = [];
         for (let i = 2; i >= 0; i--) {
             const day = new Date();
             day.setDate(day.getDate() - i);
-            const start = startOfDay(day);
-            const end = endOfDay(day);
-            const scans = await findScansInRange(start, end, userId);
-            data.push({
+            days.push({
                 date: formatYyyyMmDd(day),
-                scans: scans.map((s) => mapScanForResponse(s)),
+                scans: await findScansInRange(startOfDay(day), endOfDay(day), userId),
             });
         }
+        const data = days.map((day) => ({
+            date: day.date,
+            scans: mapScansForResponse(day.scans),
+        }));
         return res.json({ data });
     }
     catch (error) {
@@ -233,7 +302,7 @@ router.get('/scans/last-three-days', async (req, res) => {
 router.get('/:userId', async (req, res) => {
     try {
         const scans = await getFoodScansByUserId(routeParam(req.params.userId));
-        return res.json(scans.map((s) => mapScanForResponse(s)));
+        return res.json(mapScansForResponse(scans));
     }
     catch (error) {
         const err = error;
@@ -251,7 +320,7 @@ router.get('/:userId/:id', async (req, res) => {
         if (!scan) {
             return res.status(404).json({ message: 'Food scan not found' });
         }
-        return res.json(mapScanForResponse(scan));
+        return res.json(mapOneScanForResponse(scan));
     }
     catch (error) {
         const err = error;

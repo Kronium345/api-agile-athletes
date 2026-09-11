@@ -56,7 +56,7 @@ export function assertExerciseEnabled(exerciseId, catalog) {
 const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
 /** Body-scan photos (front + optional side); keep stricter than video uploads. */
 const MAX_BODY_SCAN_IMAGE_BYTES = 15 * 1024 * 1024;
-const RETRYABLE_STATUSES = new Set([503, 502, 504]);
+const RETRYABLE_STATUSES = new Set([502, 503]);
 function getBaseUrl() {
     const raw = process.env.FORM_COACH_API_URL?.trim();
     if (!raw) {
@@ -65,7 +65,7 @@ function getBaseUrl() {
     return raw.replace(/\/+$/, '');
 }
 function getTimeoutMs() {
-    return Number(process.env.FORM_COACH_TIMEOUT_MS || 120000);
+    return Number(process.env.FORM_COACH_TIMEOUT_MS || 600000);
 }
 function parseErrorDetail(data) {
     if (data && typeof data === 'object') {
@@ -134,7 +134,7 @@ async function requestWithRetry(url, init) {
         catch (err) {
             if (err instanceof FormCoachError) {
                 lastError = err;
-                if (attempt === 0 && (err.statusCode === 503 || err.statusCode === 504)) {
+                if (attempt === 0 && err.statusCode === 503) {
                     console.warn('[form-coach] retrying after connection/timeout error');
                     await new Promise((r) => setTimeout(r, 2000));
                     continue;

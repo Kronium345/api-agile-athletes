@@ -1,3 +1,12 @@
+function coordsFromProfile(profile) {
+    const coords = profile.location?.coordinates;
+    if (!coords || coords.length < 2)
+        return {};
+    const [lng, lat] = coords;
+    if (!Number.isFinite(lat) || !Number.isFinite(lng))
+        return {};
+    return { latitude: lat, longitude: lng };
+}
 export function toTrainerListItem(profile, extras) {
     return {
         id: profile.trainerId,
@@ -18,6 +27,7 @@ export function toTrainerListItem(profile, extras) {
         reviewCount: profile.reviewCount,
         distanceKm: extras?.distanceKm,
         stripeConnectOnboarded: profile.stripeConnectOnboarded,
+        ...coordsFromProfile(profile),
     };
 }
 export function toTrainerDetail(profile, extras) {

@@ -300,6 +300,36 @@ None of this requires pausing product features; the highest-ROI items are CI, do
 
 ---
 
+## Future: release / “what’s new” emails
+
+Product idea: announce App Store / Play Store updates (e.g. trainer profiles live, food tracker available) to MongoDB users, similar to the welcome email.
+
+### Manual (API repo — implemented)
+
+```bash
+npm run email:release -- --dry-run
+npm run email:release -- --version 1.4.0
+```
+
+See `docs/release-email.md`. Template + features live in `utils/releaseEmail.ts`.
+
+
+### Automated later (Expo / GitHub Actions — medium feasibility)
+
+Wire from the **mobile** repo after a successful EAS Submit / store release tag:
+
+```
+EAS production submit succeeds
+  → GH Action calls API admin endpoint or runs API script via SSH/workflow_dispatch
+  → Backend sends release email to subscribed users
+```
+
+Requires: shared secret, explicit version/changelog input, dry-run in staging, and respect for unsubscribe. Document as a Phase 9+ ops item once manual script exists.
+
+**Interview framing:** product ops + release communication automation.
+
+---
+
 ## Related docs in this repo
 
 - `docs/trainer-video-library.md` — R2 storage setup (already operational)

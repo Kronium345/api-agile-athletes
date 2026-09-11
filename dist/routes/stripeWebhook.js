@@ -1,8 +1,18 @@
 import express from 'express';
-import { getBookingById, updateBooking } from "../models/booking.js";
+import { getBookingById, getBookingByPaymentIntent, updateBooking, } from "../models/booking.js";
 import { markSlotAvailable } from "../models/bookingSlot.js";
 import { getStripe, syncConnectAccountFromWebhook } from "../services/stripeConnect.js";
 const router = express.Router();
+/** Metadata is the fast path; the intent id covers intents created elsewhere. */
+async function resolveBooking(intent) {
+    const bookingId = intent.metadata?.bookingId;
+    if (bookingId) {
+        const byId = await getBookingById(bookingId);
+        if (byId)
+            return byId;
+    }
+    return getBookingByPaymentIntent(intent.id);
+}
 router.post('/', async (req, res) => {
     const stripe = getStripe();
     const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET?.trim();
@@ -26,19 +36,50 @@ router.post('/', async (req, res) => {
         switch (event.type) {
             case 'payment_intent.succeeded': {
                 const intent = event.data.object;
-                const bookingId = intent.metadata?.bookingId;
-                if (bookingId) {
-                    await updateBooking(bookingId, { status: 'confirmed' });
+                const booking = await resolveBooking(intent);
+                // A cancelled booking has already been refunded; don't resurrect it.
+                if (booking && booking.status === 'pending_payment') {
+                    await updateBooking(booking.bookingId, { status: 'confirmed' });
                 }
                 break;
             }
-            case 'payment_intent.payment_failed': {
+            case 'payment_intent.payment_failed':
+            case 'payment_intent.canceled': {
                 const intent = event.data.object;
-                const bookingId = intent.metadata?.bookingId;
-                if (bookingId) {
-                    const booking = await getBookingById(bookingId);
-                    if (booking) {
-                        await updateBooking(bookingId, { status: 'cancelled' });
+                const booking = await resolveBooking(intent);
+                if (booking && booking.status === 'pending_payment') {
+                    await updateBooking(booking.bookingId, {
+                        status: 'cancelled',
+                        cancelledBy: 'system',
+                        cancelledAt: new Date().toISOString(),
+                        cancellationPolicy: 'pre_payment',
+                        refundedPence: 0,
+                    });
+                    await markSlotAvailable(booking.slotId);
+                }
+                break;
+            }
+            case 'charge.refunded': {
+                const charge = event.data.object;
+                const intentId = typeof charge.payment_intent === 'string'
+                    ? charge.payment_intent
+                    : charge.payment_intent?.id;
+                const booking = intentId ? await getBookingByPaymentIntent(intentId) : null;
+                if (booking) {
+                    const refundedPence = charge.amount_refunded ?? 0;
+                    const fullyRefunded = refundedPence >= booking.amountPence;
+                    await updateBooking(booking.bookingId, {
+                        refundedPence,
+                        // Refunds issued from the Stripe dashboard also need to free the slot.
+                        ...(fullyRefunded && booking.status !== 'cancelled'
+                            ? {
+                                status: 'cancelled',
+                                cancelledBy: 'system',
+                                cancelledAt: new Date().toISOString(),
+                            }
+                            : {}),
+                    });
+                    if (fullyRefunded) {
                         await markSlotAvailable(booking.slotId);
                     }
                 }
