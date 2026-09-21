@@ -1,6 +1,7 @@
+import './config/instrument.ts';
 import cors from 'cors';
-import 'dotenv/config';
 import express from 'express';
+import * as Sentry from '@sentry/node';
 import { connectToMongo } from './config/mongoClient.ts';
 import {
   checkFoodVisionReady,
@@ -123,6 +124,8 @@ app.use('/uploads', express.static('uploads'));
  * Attribution for every file is in public/food-images/credits.json.
  */
 app.use('/food-images', express.static('public/food-images', { maxAge: '7d' }));
+
+Sentry.setupExpressErrorHandler(app);
 
 app.use((err: any, req: any, res: any, next: any) => {
   console.error('Error:', err);

@@ -24,7 +24,7 @@ function getUriDiagnostics(uri) {
     if (credentialsPart.includes(':')) {
         const password = credentialsPart.split(':').slice(1).join(':');
         // Characters that must be URL-encoded in MongoDB credentials.
-        passwordHasSpecialChars = /[@:/?#\[\]]/.test(password);
+        passwordHasSpecialChars = /[@:/?#[\]]/.test(password);
     }
     return {
         scheme,
@@ -79,13 +79,13 @@ export async function connectToMongo() {
         const message = String(error?.message || '');
         console.error('MongoDB connection failure diagnostics:', getErrorDiagnostics(error));
         if (message.includes('authentication failed') || message.includes('bad auth')) {
-            throw new Error('MongoDB authentication failed. Verify username/password in MONGO_URI and URL-encode special characters in the password.');
+            throw new Error('MongoDB authentication failed. Verify username/password in MONGO_URI and URL-encode special characters in the password.', { cause: error });
         }
         if (message.includes('querySrv ECONNREFUSED') || message.includes('querySrv ENOTFOUND')) {
-            throw new Error('MongoDB SRV lookup failed. Check network/DNS access or use a non-SRV mongodb:// connection string from Atlas.');
+            throw new Error('MongoDB SRV lookup failed. Check network/DNS access or use a non-SRV mongodb:// connection string from Atlas.', { cause: error });
         }
         if (message.toLowerCase().includes('tls') || message.toLowerCase().includes('ssl')) {
-            throw new Error('MongoDB TLS/SSL handshake failed. Confirm Atlas allows 0.0.0.0/0, verify hostname in MONGO_URI, and ensure any special characters in password are URL-encoded.');
+            throw new Error('MongoDB TLS/SSL handshake failed. Confirm Atlas allows 0.0.0.0/0, verify hostname in MONGO_URI, and ensure any special characters in password are URL-encoded.', { cause: error });
         }
         throw error;
     }

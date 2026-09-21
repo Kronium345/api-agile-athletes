@@ -19,7 +19,6 @@ export function buildSocialAuthResponse(user, isNewUser) {
 }
 export async function loginOrRegisterGoogle(profile) {
     let user = await getUserByEmail(profile.email);
-    let isNewUser = false;
     if (user) {
         const updates = {};
         if (profile.picture && !user.avatar) {
@@ -37,7 +36,7 @@ export async function loginOrRegisterGoogle(profile) {
         const { password: _, ...withoutPassword } = user;
         return { user: withoutPassword, isNewUser: false };
     }
-    isNewUser = true;
+    const isNewUser = true;
     const firstName = profile.givenName || profile.name?.split(' ')[0] || 'User';
     const lastName = profile.familyName || profile.name?.split(' ').slice(1).join(' ') || '';
     const created = await createSocialUser({
@@ -52,7 +51,7 @@ export async function loginOrRegisterGoogle(profile) {
     return { user: created, isNewUser };
 }
 export async function loginOrRegisterApple(profile) {
-    let user = await getUserByAppleId(profile.sub);
+    const user = await getUserByAppleId(profile.sub);
     if (user) {
         // eslint-disable-next-line @typescript-eslint/no-unused-vars
         const { password: _, ...withoutPassword } = user;

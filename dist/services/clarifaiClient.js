@@ -1,5 +1,7 @@
 import axios from 'axios';
 export class ClarifaiServiceError extends Error {
+    statusCode;
+    clarifaiStatus;
     constructor(message, statusCode, clarifaiStatus) {
         super(message);
         this.name = 'ClarifaiServiceError';
@@ -34,7 +36,7 @@ export function stripDataUrlPrefix(imageBase64) {
     return imageBase64.replace(/^data:image\/\w+;base64,/, '');
 }
 export function getFoodScanMaxBase64Chars() {
-    return Number(process.env.FOOD_SCAN_MAX_BASE64_CHARS || 900000);
+    return Number(process.env.FOOD_SCAN_MAX_BASE64_CHARS || 900_000);
 }
 /** Reject oversized base64 payloads before calling vision APIs (after prepareFoodScanBase64). */
 export function assertReasonableImageBase64(imageBase64) {
@@ -55,7 +57,7 @@ export async function postClarifaiJson(url, data) {
                 Authorization: `Key ${apiKey}`,
                 'Content-Type': 'application/json',
             },
-            timeout: Number(process.env.CLARIFAI_TIMEOUT_MS || 60000),
+            timeout: Number(process.env.CLARIFAI_TIMEOUT_MS || 60_000),
             maxBodyLength: 15 * 1024 * 1024,
             maxContentLength: 15 * 1024 * 1024,
         });

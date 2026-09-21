@@ -1,6 +1,8 @@
 import axios from 'axios';
 import { assertReasonableImageBase64, stripDataUrlPrefix, } from "./clarifaiClient.js";
 export class GeminiFoodVisionError extends Error {
+    statusCode;
+    detail;
     constructor(message, statusCode, detail) {
         super(message);
         this.name = 'GeminiFoodVisionError';
@@ -54,7 +56,7 @@ export function getGeminiModel() {
     return process.env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash';
 }
 function getTimeoutMs() {
-    return Number(process.env.GEMINI_TIMEOUT_MS || 60000);
+    return Number(process.env.GEMINI_TIMEOUT_MS || 60_000);
 }
 function guessMimeType(cleanBase64) {
     // Magic sniffing via decode of first few bytes is optional; JPEG is the mobile default.

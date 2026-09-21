@@ -53,7 +53,7 @@ export async function getOrCreateConnectAccount(profile) {
         catch (error) {
             const err = error;
             if (err.code === 'platform_account_required') {
-                throw new Error('Enable Stripe Connect on your platform account first: https://dashboard.stripe.com/settings/connect');
+                throw new Error('Enable Stripe Connect on your platform account first: https://dashboard.stripe.com/settings/connect', { cause: error });
             }
             console.warn('[stripe] clearing stale Connect account', profile.stripeConnectAccountId, err.code || err.message);
             await clearTrainerStripeConnect(profile.userId);
@@ -77,11 +77,11 @@ export async function getOrCreateConnectAccount(profile) {
     catch (error) {
         const err = error;
         if (err.code === 'platform_account_required') {
-            throw new Error('Enable Stripe Connect on your platform account first: https://dashboard.stripe.com/settings/connect');
+            throw new Error('Enable Stripe Connect on your platform account first: https://dashboard.stripe.com/settings/connect', { cause: error });
         }
         // New Stripe platforms block Accounts v1 create unless this feature is on.
         if (/Accounts v1|feat_accounts_v1_support|\/v2\/core\/accounts/i.test(err.message || '')) {
-            throw new Error('Enable Accounts v1 support in Stripe (or migrate to Accounts v2): https://dashboard.stripe.com/settings/features/feat_accounts_v1_support');
+            throw new Error('Enable Accounts v1 support in Stripe (or migrate to Accounts v2): https://dashboard.stripe.com/settings/features/feat_accounts_v1_support', { cause: error });
         }
         throw error;
     }

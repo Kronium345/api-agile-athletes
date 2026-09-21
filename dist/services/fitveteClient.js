@@ -1,5 +1,8 @@
 import axios from 'axios';
 export class FitveteError extends Error {
+    statusCode;
+    detail;
+    retryAfterSeconds;
     constructor(message, statusCode, detail, retryAfterSeconds) {
         super(message);
         this.name = 'FitveteError';
@@ -21,7 +24,7 @@ function getApiKey() {
     return key;
 }
 function getTimeoutMs() {
-    return Number(process.env.FITVETE_TIMEOUT_MS || 30000);
+    return Number(process.env.FITVETE_TIMEOUT_MS || 30_000);
 }
 function parseErrorMessage(data) {
     if (!data || typeof data !== 'object')

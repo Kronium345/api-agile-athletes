@@ -93,7 +93,7 @@ ${trainerSummary}`;
             const { text } = await generateCohereReply({ prompt });
             const lines = text
                 .split('\n')
-                .map((l) => l.replace(/^\d+[\).\s-]+/, '').trim())
+                .map((l) => l.replace(/^\d+[).\s-]+/, '').trim())
                 .filter(Boolean);
             if (lines.length >= trainers.length) {
                 explanations = lines.slice(0, trainers.length);

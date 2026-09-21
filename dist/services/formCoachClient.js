@@ -1,4 +1,6 @@
 export class FormCoachError extends Error {
+    statusCode;
+    details;
     constructor(message, statusCode, details) {
         super(message);
         this.name = 'FormCoachError';
@@ -65,7 +67,7 @@ function getBaseUrl() {
     return raw.replace(/\/+$/, '');
 }
 function getTimeoutMs() {
-    return Number(process.env.FORM_COACH_TIMEOUT_MS || 600000);
+    return Number(process.env.FORM_COACH_TIMEOUT_MS || 600_000);
 }
 function parseErrorDetail(data) {
     if (data && typeof data === 'object') {
@@ -151,12 +153,12 @@ let exercisesCache = null;
 export async function getFormCoachExercises(forceRefresh = false) {
     const cacheMs = Number(process.env.FORM_COACH_EXERCISES_CACHE_MS ||
         process.env.FORM_COACH_HEALTH_CACHE_MS ||
-        60000);
+        60_000);
     const now = Date.now();
     if (!forceRefresh && exercisesCache && exercisesCache.expiresAt > now) {
         return exercisesCache.data;
     }
-    const res = await fetchWithTimeout(`${getBaseUrl()}/exercises`, { method: 'GET' }, 15000);
+    const res = await fetchWithTimeout(`${getBaseUrl()}/exercises`, { method: 'GET' }, 15_000);
     if (!res.ok) {
         const detail = parseErrorDetail(await res.json().catch(() => null));
         throw mapHttpError(res.status, detail);
@@ -170,12 +172,12 @@ export async function validateExerciseForAnalysis(exerciseId) {
     assertExerciseEnabled(exerciseId, catalog);
 }
 export async function getFormCoachHealth(forceRefresh = false) {
-    const cacheMs = Number(process.env.FORM_COACH_HEALTH_CACHE_MS || 30000);
+    const cacheMs = Number(process.env.FORM_COACH_HEALTH_CACHE_MS || 30_000);
     const now = Date.now();
     if (!forceRefresh && healthCache && healthCache.expiresAt > now) {
         return healthCache.data;
     }
-    const res = await fetchWithTimeout(`${getBaseUrl()}/health`, { method: 'GET' }, 15000);
+    const res = await fetchWithTimeout(`${getBaseUrl()}/health`, { method: 'GET' }, 15_000);
     if (!res.ok) {
         const detail = parseErrorDetail(await res.json().catch(() => null));
         throw mapHttpError(res.status, detail);
@@ -287,7 +289,7 @@ export async function fetchVideoFromUrl(videoUrl) {
     if (!['http:', 'https:'].includes(parsed.protocol)) {
         throw new FormCoachError('videoUrl must use http or https.', 400);
     }
-    const res = await fetchWithTimeout(videoUrl, { method: 'GET' }, 60000);
+    const res = await fetchWithTimeout(videoUrl, { method: 'GET' }, 60_000);
     if (!res.ok) {
         throw new FormCoachError('Could not download video from videoUrl.', 400);
     }

@@ -130,7 +130,7 @@ export function resolveFoodImage(name) {
         const match = { imageKey: key, imageSource: source, imageUrl: LOCAL_FOOD_IMAGES[key] };
         if (!GENERIC_CONCEPTS.has(key))
             return match;
-        generic ?? (generic = match);
+        generic ??= match;
         return null;
     };
     for (const candidate of candidates) {

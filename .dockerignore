@@ -1,0 +1,26 @@
+# Installed fresh inside the image — a host-platform node_modules (e.g. Windows
+# sharp/esbuild binaries) copied in here would break at container runtime.
+node_modules
+dist
+
+.git
+.github
+.elasticbeanstalk
+
+.env
+.env.local
+.env*.local
+
+# Runtime-generated upload state, not build input
+uploads
+
+*.log
+npm-debug.*
+
+.vscode
+.idea
+
+docs
+*.md
+
+tests

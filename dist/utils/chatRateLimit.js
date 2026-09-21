@@ -1,5 +1,5 @@
 const windows = new Map();
-const WINDOW_MS = 60000;
+const WINDOW_MS = 60_000;
 const MAX_REQUESTS = Number(process.env.CHAT_RATE_LIMIT_PER_MINUTE || 15);
 function getClientIp(req) {
     const forwarded = req.headers['x-forwarded-for'];

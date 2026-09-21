@@ -43,7 +43,7 @@ function isLookupEnabled() {
     return process.env.FOOD_IMAGE_LOOKUP_ENABLED?.trim().toLowerCase() !== 'false';
 }
 function getLookupTimeoutMs() {
-    return Number(process.env.FOOD_IMAGE_TIMEOUT_MS || 4000);
+    return Number(process.env.FOOD_IMAGE_TIMEOUT_MS || 4_000);
 }
 /**
  * Bumped whenever candidate generation changes. Cached entries record what a
@@ -253,7 +253,7 @@ function chunk(items, size) {
 }
 /** Process-local memo so repeated searches skip Mongo entirely. */
 const memo = new Map();
-const MEMO_MAX_ENTRIES = 2000;
+const MEMO_MAX_ENTRIES = 2_000;
 function readMemo(key) {
     if (!memo.has(key))
         return { hit: false };

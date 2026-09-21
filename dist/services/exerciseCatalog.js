@@ -72,7 +72,7 @@ function matchesFilter(value, expected) {
  */
 export async function searchExerciseCatalog(query) {
     const url = buildPrimaryUrl(query);
-    let raw = [];
+    let raw;
     try {
         const response = await axios.get(url, {
             headers: {

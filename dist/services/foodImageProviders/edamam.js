@@ -19,7 +19,7 @@ export function isEdamamEnabled() {
     return process.env.FOOD_IMAGE_EDAMAM_ENABLED?.trim().toLowerCase() !== 'false';
 }
 function getTimeoutMs() {
-    return Number(process.env.FOOD_IMAGE_TIMEOUT_MS || 4000);
+    return Number(process.env.FOOD_IMAGE_TIMEOUT_MS || 4_000);
 }
 function sanitizeEdamamImageUrl(value) {
     if (typeof value !== 'string')

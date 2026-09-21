@@ -1,6 +1,8 @@
 import axios from 'axios';
 import { assertReasonableImageBase64, stripDataUrlPrefix, } from "./clarifaiClient.js";
 export class FoodVisionError extends Error {
+    statusCode;
+    detail;
     constructor(message, statusCode, detail) {
         super(message);
         this.name = 'FoodVisionError';
@@ -34,7 +36,7 @@ function getFoodVisionApiKey() {
     return key;
 }
 function getTimeoutMs() {
-    return Number(process.env.FOOD_VISION_TIMEOUT_MS || 60000);
+    return Number(process.env.FOOD_VISION_TIMEOUT_MS || 60_000);
 }
 function parseConcept(raw) {
     if (!raw?.name || typeof raw.confidence !== 'number')
@@ -138,7 +140,7 @@ export async function checkFoodVisionReady() {
     const baseUrl = raw.replace(/\/+$/, '');
     try {
         const response = await axios.get(`${baseUrl}/ready`, {
-            timeout: 10000,
+            timeout: 10_000,
             validateStatus: () => true,
         });
         return response.status === 200;

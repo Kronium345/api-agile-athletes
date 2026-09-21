@@ -1,5 +1,7 @@
 import axios from 'axios';
 export class CohereChatError extends Error {
+    statusCode;
+    details;
     constructor(message, statusCode, details) {
         super(message);
         this.name = 'CohereChatError';
@@ -19,7 +21,7 @@ function getModel() {
     return process.env.COHERE_MODEL?.trim() || 'command-r7b-12-2024';
 }
 function getTimeoutMs() {
-    return Number(process.env.COHERE_TIMEOUT_MS || 60000);
+    return Number(process.env.COHERE_TIMEOUT_MS || 60_000);
 }
 /** Map app messages to Cohere chat_history (USER / CHATBOT). */
 export function toCohereChatHistory(messages) {

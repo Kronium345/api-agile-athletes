@@ -104,7 +104,7 @@ export const analyzeExerciseImage = async (imageBase64) => {
     }
     catch (error) {
         console.error('💥 Clarifai analysis failed:', error.response?.data || error.message);
-        throw new Error('Failed to analyze exercise image');
+        throw new Error('Failed to analyze exercise image', { cause: error });
     }
 };
 const generateExerciseData = (concept, index) => {

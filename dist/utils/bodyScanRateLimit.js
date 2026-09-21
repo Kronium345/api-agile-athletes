@@ -19,7 +19,7 @@ export async function bodyScanRateLimiter(req, res, next) {
             res.status(429).json({
                 success: false,
                 error: `Body scan limit reached (${max} per day). Try again tomorrow.`,
-                retryAfterSeconds: 86400,
+                retryAfterSeconds: 86_400,
             });
             return;
         }
