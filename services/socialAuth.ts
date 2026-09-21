@@ -34,7 +34,6 @@ export async function loginOrRegisterGoogle(
   profile: GoogleProfile
 ): Promise<{ user: UserWithoutPassword; isNewUser: boolean }> {
   let user = await getUserByEmail(profile.email);
-  let isNewUser = false;
 
   if (user) {
     const updates: Record<string, unknown> = {};
@@ -52,7 +51,7 @@ export async function loginOrRegisterGoogle(
     return { user: withoutPassword, isNewUser: false };
   }
 
-  isNewUser = true;
+  const isNewUser = true;
   const firstName = profile.givenName || profile.name?.split(' ')[0] || 'User';
   const lastName =
     profile.familyName || profile.name?.split(' ').slice(1).join(' ') || '';
@@ -73,7 +72,7 @@ export async function loginOrRegisterGoogle(
 export async function loginOrRegisterApple(
   profile: AppleProfile
 ): Promise<{ user: UserWithoutPassword; isNewUser: boolean }> {
-  let user = await getUserByAppleId(profile.sub);
+  const user = await getUserByAppleId(profile.sub);
 
   if (user) {
     // eslint-disable-next-line @typescript-eslint/no-unused-vars

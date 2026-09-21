@@ -64,7 +64,8 @@ export async function getOrCreateConnectAccount(profile: TrainerProfile): Promis
       const err = error as { code?: string; message?: string };
       if (err.code === 'platform_account_required') {
         throw new Error(
-          'Enable Stripe Connect on your platform account first: https://dashboard.stripe.com/settings/connect'
+          'Enable Stripe Connect on your platform account first: https://dashboard.stripe.com/settings/connect',
+          { cause: error }
         );
       }
       console.warn(
@@ -96,13 +97,15 @@ export async function getOrCreateConnectAccount(profile: TrainerProfile): Promis
     const err = error as { code?: string; message?: string };
     if (err.code === 'platform_account_required') {
       throw new Error(
-        'Enable Stripe Connect on your platform account first: https://dashboard.stripe.com/settings/connect'
+        'Enable Stripe Connect on your platform account first: https://dashboard.stripe.com/settings/connect',
+        { cause: error }
       );
     }
     // New Stripe platforms block Accounts v1 create unless this feature is on.
     if (/Accounts v1|feat_accounts_v1_support|\/v2\/core\/accounts/i.test(err.message || '')) {
       throw new Error(
-        'Enable Accounts v1 support in Stripe (or migrate to Accounts v2): https://dashboard.stripe.com/settings/features/feat_accounts_v1_support'
+        'Enable Accounts v1 support in Stripe (or migrate to Accounts v2): https://dashboard.stripe.com/settings/features/feat_accounts_v1_support',
+        { cause: error }
       );
     }
     throw error;

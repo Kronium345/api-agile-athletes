@@ -129,7 +129,7 @@ function matchesFilter(value: string | undefined, expected?: string): boolean {
 export async function searchExerciseCatalog(query: ExerciseCatalogQuery): Promise<CatalogSearchResult> {
   const url = buildPrimaryUrl(query);
 
-  let raw: RawExercise[] = [];
+  let raw: RawExercise[];
   try {
     const response = await axios.get(url, {
       headers: {

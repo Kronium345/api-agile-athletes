@@ -146,7 +146,7 @@ export const analyzeExerciseImage = async (imageBase64: string): Promise<Recogni
     
   } catch (error: any) {
     console.error('💥 Clarifai analysis failed:', error.response?.data || error.message);
-    throw new Error('Failed to analyze exercise image');
+    throw new Error('Failed to analyze exercise image', { cause: error });
   }
 };
 
