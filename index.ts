@@ -53,6 +53,7 @@ import formCoachRoutes from './routes/formCoach.ts';
 import bodyScanRoutes from './routes/bodyScan.ts';
 import performanceRoutes from './routes/performance.ts';
 import recoveryRoutes from './routes/recovery.ts';
+import pantryRoutes from './routes/pantry.ts';
 import { checkBodyScanReady, checkFormCoachReady } from './services/formCoachClient.ts';
 import {
   getTrainerVideoStorageProvider,
@@ -61,6 +62,7 @@ import {
 import { logQstashStartup } from './utils/upstashEnv.ts';
 import { ensureBodyScanIndexes } from './models/bodyScan.ts';
 import { ensureRecoverySessionIndexes } from './models/recoverySession.ts';
+import { ensurePantryIndexes } from './models/pantry.ts';
 
 const app = express();
 const PORT = process.env.PORT || 4000;
@@ -110,6 +112,7 @@ app.use('/admin', adminRoutes);
 app.use('/community', communityRoutes);
 app.use('/performance', performanceRoutes);
 app.use('/recovery', recoveryRoutes);
+app.use('/pantry', pantryRoutes);
 app.use('/uploads', express.static('uploads'));
 
 /**
@@ -156,6 +159,7 @@ async function startServer() {
     await ensurePerformanceCheckinIndexes();
     await ensureBodyScanIndexes();
     await ensureRecoverySessionIndexes();
+    await ensurePantryIndexes();
     verifyEmailTransport();
     const welcomeLogo = welcomeEmailLogoUrl();
     if (welcomeLogo) {
