@@ -152,3 +152,44 @@ export function validateMealIdeasBody(body: unknown): ValidationResult<MealIdeas
 
   return { ok: true, value: { ingredients, consumedToday: consumed.value } };
 }
+
+export const MAX_PHOTO_SCAN_INGREDIENT_IDS = 300;
+const INGREDIENT_ID_PATTERN = /^[a-z0-9_-]+$/;
+
+export interface PhotoScanInput {
+  /** Base64 JPEG/PNG, with or without a data: URL prefix. */
+  imageBase64: string;
+  /** The app's catalog ids; the model may only answer with these. */
+  ingredientIds: string[];
+}
+
+/** Validates the body of POST /pantry/scan-photo. The image itself is size-checked by prepareFoodScanBase64. */
+export function validatePhotoScanBody(body: unknown): ValidationResult<PhotoScanInput> {
+  const obj = (body ?? {}) as Record<string, unknown>;
+
+  const imageBase64 = trimmedString(obj.imageBase64);
+  if (!imageBase64) {
+    return { ok: false, message: 'imageBase64 must be a non-empty base64 image' };
+  }
+
+  if (!Array.isArray(obj.ingredientIds) || obj.ingredientIds.length === 0) {
+    return { ok: false, message: 'ingredientIds must be a non-empty array of catalog ids' };
+  }
+  if (obj.ingredientIds.length > MAX_PHOTO_SCAN_INGREDIENT_IDS) {
+    return { ok: false, message: `Send at most ${MAX_PHOTO_SCAN_INGREDIENT_IDS} ingredient ids` };
+  }
+
+  const ingredientIds = new Set<string>();
+  for (let i = 0; i < obj.ingredientIds.length; i++) {
+    const id = trimmedString(obj.ingredientIds[i]);
+    if (!id || id.length > MAX_INGREDIENT_ID_LENGTH || !INGREDIENT_ID_PATTERN.test(id)) {
+      return {
+        ok: false,
+        message: `ingredientIds[${i}] must be a lowercase id (a-z, 0-9, _ or -) of at most ${MAX_INGREDIENT_ID_LENGTH} characters`,
+      };
+    }
+    ingredientIds.add(id);
+  }
+
+  return { ok: true, value: { imageBase64, ingredientIds: [...ingredientIds] } };
+}

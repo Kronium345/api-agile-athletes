@@ -3,8 +3,9 @@ import { authenticate, AuthenticatedRequest } from '../middleware/auth.ts';
 import { getCaloriePreferences } from '../models/caloriePreferences.ts';
 import { ensurePantryIndexes, getPantryItems, replacePantryItems } from '../models/pantry.ts';
 import { generateMealIdeas, MealIdeasError } from '../services/pantryMealIdeas.ts';
-import { mealIdeasRateLimiter } from '../utils/mealIdeasRateLimit.ts';
-import { validateMealIdeasBody, validatePantryItems } from '../utils/pantryValidation.ts';
+import { PhotoScanError, scanPantryPhoto } from '../services/pantryPhotoScan.ts';
+import { mealIdeasRateLimiter, photoScanRateLimiter } from '../utils/mealIdeasRateLimit.ts';
+import { validateMealIdeasBody, validatePantryItems, validatePhotoScanBody } from '../utils/pantryValidation.ts';
 
 const router = express.Router();
 
@@ -66,6 +67,30 @@ router.post('/meal-ideas', authenticate, mealIdeasRateLimiter, async (req: Authe
     }
     console.error('POST /pantry/meal-ideas error:', error);
     return res.status(500).json({ success: false, message: "Couldn't come up with meal ideas right now. Please try again." });
+  }
+});
+
+/**
+ * Photo fallback for the live scanner: one still image → catalog ingredient ids.
+ * The image is sent to Gemini and discarded; nothing is saved until the user
+ * confirms the items and the app calls PUT /pantry.
+ */
+router.post('/scan-photo', authenticate, photoScanRateLimiter, async (req: AuthenticatedRequest, res: Response) => {
+  const parsed = validatePhotoScanBody(req.body);
+  if (parsed.ok === false) {
+    return res.status(400).json({ success: false, message: parsed.message });
+  }
+
+  try {
+    const result = await scanPantryPhoto(parsed.value);
+    return res.json({ success: true, ...result });
+  } catch (error: unknown) {
+    if (error instanceof PhotoScanError) {
+      console.error('[pantry] photo scan failed:', error.statusCode, error.detail || error.message);
+      return res.status(error.statusCode).json({ success: false, message: error.message });
+    }
+    console.error('POST /pantry/scan-photo error:', error);
+    return res.status(500).json({ success: false, message: "Couldn't scan that photo right now. Please try again." });
   }
 });
 
