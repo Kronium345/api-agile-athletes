@@ -30,14 +30,19 @@ export interface ReleaseEmailOptions {
 /** Default “what’s new” copy for the current product drop. Edit per send. */
 export const DEFAULT_RELEASE_FEATURES: ReleaseEmailFeature[] = [
   {
-    title: 'Trainer profiles',
+    title: 'Scan your fridge',
     detail:
-      'Coaches can set up and publish their trainer profile — find PTs, request contact, and book sessions in-app.',
+      "Point your camera at your fridge and watch ingredients appear as you pan across the shelves. It reads packaging labels too, and anything it misses you can snap in a photo or add by hand. Save it all to My Fridge, then tap \"What can I make?\" for meal ideas based on what you have and what you've eaten today. Part of Premium.",
   },
   {
-    title: 'Food Tracker',
+    title: 'New notifications',
     detail:
-      'Log meals, scan food, and see nutrition insights — now available in the app.',
+      'Finishing a workout and unlocking step achievements now come with smooth, animated banners that drop in from the top of the screen.',
+  },
+  {
+    title: 'A fresh look',
+    detail:
+      'Content now blurs softly as it scrolls under headers, giving the app a cleaner, more polished feel.',
   },
 ];
 
