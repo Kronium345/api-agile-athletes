@@ -51,7 +51,7 @@ import {
 } from '../services/stripeConnect.ts';
 import { describeCancellationPolicy } from '../services/bookingPolicy.ts';
 import { matchTrainers } from '../services/trainerMatch.ts';
-import { geocodeUkPostcode, toGeoPoint } from '../utils/geocode.ts';
+import { normalizeArea, resolveLocation, toGeoPoint } from '../utils/geocode.ts';
 import { routeParam } from '../utils/routeParams.ts';
 import { getDisplayName, toPublicUserCard } from '../utils/userDisplay.ts';
 import { toBookingSlotResponse } from '../utils/bookingResponse.ts';
@@ -191,7 +191,9 @@ router.put(
 
 router.post('/match', authenticate, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { goal, budget, postcode, trainingStyle, experience } = req.body as {
+    const { goal, budget, postcode, latitude, longitude, trainingStyle, experience } = req.body as {
+      latitude?: number;
+      longitude?: number;
       goal?: string;
       budget?: string;
       postcode?: string;
@@ -206,6 +208,8 @@ router.post('/match', authenticate, async (req: AuthenticatedRequest, res: Respo
       goal: goal.trim(),
       budget,
       postcode,
+      latitude,
+      longitude,
       trainingStyle,
       experience,
     });
@@ -294,7 +298,11 @@ router.post('/profile', authenticate, async (req: AuthenticatedRequest, res: Res
     }
 
     let location = undefined;
-    const geo = await geocodeUkPostcode(postcode);
+    const geo = await resolveLocation({
+      postcode,
+      latitude: body.latitude,
+      longitude: body.longitude,
+    });
     if (geo) {
       location = toGeoPoint(geo.lat, geo.lng);
     }
@@ -354,10 +362,18 @@ router.put('/profile', authenticate, requireTrainer, async (req: TrainerRequest,
     if (typeof body.published === 'boolean') updates.published = body.published;
 
     if (typeof body.postcode === 'string' && body.postcode.trim()) {
-      const geo = await geocodeUkPostcode(body.postcode);
+      const geo = await resolveLocation({
+        postcode: body.postcode,
+        latitude: body.latitude,
+        longitude: body.longitude,
+      });
+      updates.postcode = geo?.postcode || normalizeArea(body.postcode);
       if (geo) {
-        updates.postcode = geo.postcode;
         updates.location = toGeoPoint(geo.lat, geo.lng);
+      } else {
+        // Keep the saved point unless the trainer moved somewhere we can't place.
+        const current = await getTrainerProfileByUserId(req.userId!);
+        if (current?.postcode !== updates.postcode) updates.location = null;
       }
     }
 
@@ -513,12 +529,13 @@ router.get('/', async (req, res: Response) => {
 
     let nearLat: number | undefined;
     let nearLng: number | undefined;
-    if (postcode && radiusKm && radiusKm > 0) {
-      const geo = await geocodeUkPostcode(postcode);
-      if (geo) {
-        nearLat = geo.lat;
-        nearLng = geo.lng;
-      }
+    const { latitude, longitude } = req.query;
+    if ((postcode || (latitude && longitude)) && radiusKm && radiusKm > 0) {
+      const geo = await resolveLocation({ postcode, latitude, longitude });
+      // Don't pass off trainers from another country as nearby.
+      if (!geo) return res.json({ success: true, trainers: [] });
+      nearLat = geo.lat;
+      nearLng = geo.lng;
     }
 
     const results = await listPublishedTrainers({

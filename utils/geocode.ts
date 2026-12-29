@@ -15,7 +15,45 @@ function isGeocodingEnabled(): boolean {
   return process.env.POSTCODES_IO_ENABLED !== 'false';
 }
 
-export async function geocodeUkPostcode(postcode: string): Promise<GeocodeResult | null> {
+const UK_POSTCODE = /^[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}$/i;
+
+/** Tidies a postcode, city or area. Only UK postcodes are upper-cased. */
+export function normalizeArea(value: string): string {
+  const text = value.replace(/\s+/g, ' ').trim();
+  return UK_POSTCODE.test(text) ? text.toUpperCase() : text;
+}
+
+/** Valid latitude/longitude from a request body or query string, else null. */
+export function parseCoordinates(
+  latitude: unknown,
+  longitude: unknown
+): { lat: number; lng: number } | null {
+  const parse = (value: unknown) =>
+    typeof value === 'number' || (typeof value === 'string' && value.trim())
+      ? Number(value)
+      : NaN;
+  const lat = parse(latitude);
+  const lng = parse(longitude);
+  if (!(Math.abs(lat) <= 90) || !(Math.abs(lng) <= 180)) return null;
+  return { lat, lng };
+}
+
+/**
+ * Resolve a place anywhere in the world. The app geocodes on the phone and sends
+ * coordinates; the lookup here only covers UK postcodes, for older app versions.
+ */
+export async function resolveLocation(input: {
+  postcode?: string;
+  latitude?: unknown;
+  longitude?: unknown;
+}): Promise<GeocodeResult | null> {
+  const postcode = normalizeArea(input.postcode ?? '');
+  const coords = parseCoordinates(input.latitude, input.longitude);
+  if (coords) return { ...coords, postcode };
+  return UK_POSTCODE.test(postcode) ? geocodeUkPostcode(postcode) : null;
+}
+
+async function geocodeUkPostcode(postcode: string): Promise<GeocodeResult | null> {
   const normalized = postcode.replace(/\s+/g, ' ').trim().toUpperCase();
   if (!normalized) return null;
 

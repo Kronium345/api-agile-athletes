@@ -206,7 +206,7 @@ function buildWelcomeEmailHtml(userName: string, appLink: string): string {
               <ul style="margin: 0; padding-left: 20px; font-size: 14px; color: ${c.text};">
                 <li><strong>Exercise favorites</strong> — save exercises and use the Favorites tab</li>
                 <li><strong>Workout history</strong> — view past logged workouts</li>
-                <li><strong>Mind Center</strong> — UK-focused mental wellness (articles, resources, assistant)</li>
+                <li><strong>Mind Center</strong> — mental wellness (articles, resources, assistant)</li>
                 <li><strong>AI Coach</strong> — fitness chatbot with saved conversations</li>
                 <li><strong>AI Form Coach</strong> — personal form check for that perfect result</li>
                 <li><strong>Assessment</strong> — anger/anxiety quiz and personalized results</li>

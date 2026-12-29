@@ -11,7 +11,7 @@ import {
   removeFriendship,
   updateStepSharing,
 } from '../services/stepsSocial.ts';
-import { geocodeUkPostcode, toGeoPoint } from '../utils/geocode.ts';
+import { normalizeArea, resolveLocation, toGeoPoint } from '../utils/geocode.ts';
 import { routeParam } from '../utils/routeParams.ts';
 import { prefsFromMobileSettings } from '../utils/emailNotifications.ts';
 import { isValidExperience, isValidGender, toClientUser } from '../utils/userResponse.ts';
@@ -321,7 +321,12 @@ router.put('/:id/avatar', authenticate, upload.single('avatar'), async (req: Mul
 
 router.put('/me/gym', authenticate, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { gymName, postcode } = req.body as { gymName?: string; postcode?: string };
+    const { gymName, postcode, latitude, longitude } = req.body as {
+      gymName?: string;
+      postcode?: string;
+      latitude?: number;
+      longitude?: number;
+    };
     if (!gymName?.trim() || !postcode?.trim()) {
       return res.status(400).json({
         success: false,
@@ -329,14 +334,13 @@ router.put('/me/gym', authenticate, async (req: AuthenticatedRequest, res: Respo
       });
     }
 
-    const geo = await geocodeUkPostcode(postcode);
+    const geo = await resolveLocation({ postcode, latitude, longitude });
     const updates: Record<string, unknown> = {
       gymName: gymName.trim(),
-      postcode: geo?.postcode || postcode.trim().toUpperCase(),
+      postcode: geo?.postcode || normalizeArea(postcode),
+      // Clear the old point when the new area can't be placed.
+      location: geo ? toGeoPoint(geo.lat, geo.lng) : null,
     };
-    if (geo) {
-      updates.location = toGeoPoint(geo.lat, geo.lng);
-    }
 
     const updatedUser = await updateUser(req.userId!, updates);
     return res.json({

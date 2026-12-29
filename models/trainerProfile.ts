@@ -1,7 +1,7 @@
 import { Collection, type Filter } from 'mongodb';
 import { v4 as uuidv4 } from 'uuid';
 import { getMongoClient, getMongoDbName } from '../config/mongoClient.ts';
-import type { GeoPoint } from '../utils/geocode.ts';
+import { normalizeArea, type GeoPoint } from '../utils/geocode.ts';
 
 const COLLECTION = process.env.MONGO_TRAINER_PROFILES_COLLECTION || 'trainer_profiles';
 
@@ -16,7 +16,8 @@ export interface TrainerProfile {
   specialties: string[];
   gymName: string;
   postcode: string;
-  location?: GeoPoint;
+  /** Null when the area could not be placed on a map. */
+  location?: GeoPoint | null;
   priceFrom?: number;
   priceUnit: PriceUnit;
   instagram?: string;
@@ -102,7 +103,7 @@ export async function createTrainerProfile(
     qualifications: params.qualifications || [],
     specialties: params.specialties || [],
     gymName: params.gymName.trim(),
-    postcode: params.postcode.trim().toUpperCase(),
+    postcode: normalizeArea(params.postcode),
     location: params.location,
     priceFrom: params.priceFrom,
     priceUnit: params.priceUnit || 'session',

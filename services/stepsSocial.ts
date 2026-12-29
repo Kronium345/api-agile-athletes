@@ -70,8 +70,10 @@ function computeStats(countByDate: Map<string, number>, today: string, weekStart
   };
 }
 
-async function fetchStatsForUserIds(userIds: string[]): Promise<Map<string, StepStats>> {
-  const today = todayUtc();
+async function fetchStatsForUserIds(
+  userIds: string[],
+  today = todayUtc()
+): Promise<Map<string, StepStats>> {
   const weekStart = weekStartMondayUtc(today);
   const lookbackStart = streakLookbackStartUtc(today);
   const items = await getStepHistoryForUsers(userIds, lookbackStart, today);
@@ -181,7 +183,8 @@ export async function getLeaderboard(
   userId: string,
   period: LeaderboardPeriod,
   scope: LeaderboardScope,
-  limit: number
+  limit: number,
+  today = todayUtc()
 ) {
   const friendIds = await getFriendUserIds(userId);
   let candidateUsers;
@@ -198,7 +201,7 @@ export async function getLeaderboard(
   }
 
   const candidateIds = candidateUsers.map((u) => u.userId);
-  const statsMap = await fetchStatsForUserIds(candidateIds);
+  const statsMap = await fetchStatsForUserIds(candidateIds, today);
 
   const entries = candidateUsers
     .filter((user) => {

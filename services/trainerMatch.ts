@@ -1,7 +1,7 @@
 import { getUserById } from '../models/user.ts';
 import { listPublishedTrainers } from '../models/trainerProfile.ts';
 import { generateCohereReply } from './cohereChat.ts';
-import { geocodeUkPostcode } from '../utils/geocode.ts';
+import { resolveLocation } from '../utils/geocode.ts';
 import { toTrainerListItem } from '../utils/trainerResponse.ts';
 
 const GOAL_KEYWORD_SPECIALTIES: Record<string, string[]> = {
@@ -47,6 +47,8 @@ export interface MatchTrainersInput {
   goal: string;
   budget?: string;
   postcode?: string;
+  latitude?: number;
+  longitude?: number;
   trainingStyle?: string;
   experience?: string;
 }
@@ -56,24 +58,22 @@ export async function matchTrainers(input: MatchTrainersInput): Promise<{
   explanations: string[];
 }> {
   const user = await getUserById(input.userId);
-  const memberPostcode =
-    input.postcode?.trim() ||
-    (typeof user?.postcode === 'string' ? user.postcode : undefined);
-
   let nearLat: number | undefined;
   let nearLng: number | undefined;
-  if (memberPostcode) {
-    const geo = await geocodeUkPostcode(memberPostcode);
-    if (geo) {
-      nearLat = geo.lat;
-      nearLng = geo.lng;
-    }
+  if (input.postcode?.trim()) {
+    const geo = await resolveLocation(input);
+    nearLat = geo?.lat;
+    nearLng = geo?.lng;
   } else if (user?.location && typeof user.location === 'object') {
     const loc = user.location as { coordinates?: number[] };
     if (Array.isArray(loc.coordinates) && loc.coordinates.length >= 2) {
       nearLng = loc.coordinates[0];
       nearLat = loc.coordinates[1];
     }
+  } else if (typeof user?.postcode === 'string') {
+    const geo = await resolveLocation({ postcode: user.postcode });
+    nearLat = geo?.lat;
+    nearLng = geo?.lng;
   }
 
   const goalText = [input.goal, input.trainingStyle].filter(Boolean).join(' ');

@@ -14,7 +14,7 @@ import {
   listPendingConnections,
   sendPartnerConnect,
 } from '../services/partnerConnections.ts';
-import { geocodeUkPostcode } from '../utils/geocode.ts';
+import { resolveLocation } from '../utils/geocode.ts';
 import { parseQueryNumber, toClientGroup } from '../utils/communityResponse.ts';
 import { routeParam } from '../utils/routeParams.ts';
 
@@ -162,12 +162,12 @@ router.get('/groups', async (req, res: Response) => {
     let nearLat = parseQueryNumber(req.query.latitude) ?? parseQueryNumber(req.query.lat);
     let nearLng = parseQueryNumber(req.query.longitude) ?? parseQueryNumber(req.query.lng);
 
-    if (postcode && nearLat == null && nearLng == null) {
-      const geo = await geocodeUkPostcode(postcode);
-      if (geo) {
-        nearLat = geo.lat;
-        nearLng = geo.lng;
-      }
+    if (postcode && (nearLat == null || nearLng == null)) {
+      const geo = await resolveLocation({ postcode });
+      // Don't pass off groups from another country as nearby.
+      if (!geo) return res.json({ success: true, groups: [] });
+      nearLat = geo.lat;
+      nearLng = geo.lng;
     }
 
     const groups = await listFitnessGroups({

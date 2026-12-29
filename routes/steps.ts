@@ -9,6 +9,7 @@ import {
   recordSteps,
 } from '../models/stepHistory.ts';
 import { getLeaderboard, type LeaderboardPeriod, type LeaderboardScope } from '../services/stepsSocial.ts';
+import { clientToday } from '../utils/stepDates.ts';
 import { toDailyStepRow } from '../utils/stepResponse.ts';
 import { routeParam } from '../utils/routeParams.ts';
 
@@ -61,7 +62,13 @@ router.get('/leaderboard', authenticate, async (req: AuthenticatedRequest, res: 
         ? Math.min(Number(limitRaw), 100)
         : 12;
 
-    const { entries } = await getLeaderboard(req.userId!, period, scope, limit);
+    const { entries } = await getLeaderboard(
+      req.userId!,
+      period,
+      scope,
+      limit,
+      clientToday(req.query.date)
+    );
     return res.json({ success: true, period, scope, entries });
   } catch (error: unknown) {
     const err = error as Error;

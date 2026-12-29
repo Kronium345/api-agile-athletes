@@ -1,7 +1,7 @@
 import { Collection } from 'mongodb';
 import { v4 as uuidv4 } from 'uuid';
 import { getMongoClient, getMongoDbName } from '../config/mongoClient.ts';
-import type { GeoPoint } from '../utils/geocode.ts';
+import { normalizeArea, type GeoPoint } from '../utils/geocode.ts';
 
 const COLLECTION = process.env.MONGO_FITNESS_GROUPS_COLLECTION || 'fitness_groups';
 
@@ -88,7 +88,7 @@ export async function createFitnessGroup(params: {
     name: params.name.trim(),
     description: params.description.trim(),
     gymName: params.gymName?.trim(),
-    postcode: params.postcode?.trim().toUpperCase(),
+    postcode: params.postcode ? normalizeArea(params.postcode) : undefined,
     location: params.location,
     scheduleSummary: params.scheduleSummary?.trim(),
     memberCount: 0,

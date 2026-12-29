@@ -4,6 +4,17 @@ export function todayUtc(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+/**
+ * The caller's local date when it is plausible, else today in UTC. Steps are saved
+ * under each phone's local date, which is up to a day either side of UTC.
+ */
+export function clientToday(value: unknown, utcToday = todayUtc()): string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return utcToday;
+  return value >= addDaysUtc(utcToday, -1) && value <= addDaysUtc(utcToday, 1)
+    ? value
+    : utcToday;
+}
+
 export function addDaysUtc(dateStr: string, days: number): string {
   const d = new Date(`${dateStr}T00:00:00.000Z`);
   d.setUTCDate(d.getUTCDate() + days);

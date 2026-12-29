@@ -48,7 +48,7 @@ export interface User {
   roles?: UserRole[];
   gymName?: string;
   postcode?: string;
-  location?: { type: 'Point'; coordinates: [number, number] };
+  location?: { type: 'Point'; coordinates: [number, number] } | null;
   savedTrainerIds?: string[];
   shareStepsEnabled?: boolean;
   dailyStepGoal?: number;
