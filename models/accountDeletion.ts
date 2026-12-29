@@ -39,8 +39,15 @@ const TRAINER_PROFILE_TABLE = process.env.MONGO_TRAINER_PROFILES_COLLECTION || '
 const BOOKING_SLOT_TABLE = process.env.MONGO_BOOKING_SLOTS_COLLECTION || 'booking_slots';
 const BOOKING_TABLE = process.env.MONGO_BOOKINGS_COLLECTION || 'bookings';
 
-/** A coach still has sessions to give. Cancelling them is what refunds the members. */
-export class UpcomingSessionsError extends Error {}
+/** They still have sessions to give or attend. Cancelling is what refunds and frees the slot. */
+export class UpcomingSessionsError extends Error {
+  readonly role: 'coach' | 'member';
+
+  constructor(role: 'coach' | 'member') {
+    super(`Upcoming sessions as a ${role}`);
+    this.role = role;
+  }
+}
 
 function isTransactionUnsupportedError(error: unknown): boolean {
   const err = error as { code?: number; codeName?: string; message?: string };
@@ -68,22 +75,31 @@ async function removeAvatarIfPresent(avatarPath: unknown): Promise<void> {
   }
 }
 
-/** Throws before changing anything if the coach has sessions that are booked or being paid for. */
+/** Throws if they have sessions, on either side, that are booked or being paid for. */
+async function assertNoUpcomingSessions(
+  db: Db,
+  userId: string,
+  trainerId: string | undefined,
+  opts: { session?: ClientSession }
+): Promise<void> {
+  const upcoming = {
+    status: { $in: ['pending_payment', 'confirmed'] },
+    endsAt: { $gt: new Date().toISOString() },
+  };
+  const bookings = db.collection(BOOKING_TABLE);
+  if (trainerId && (await bookings.findOne({ trainerId, ...upcoming }, opts))) {
+    throw new UpcomingSessionsError('coach');
+  }
+  if (await bookings.findOne({ memberId: userId, ...upcoming }, opts)) {
+    throw new UpcomingSessionsError('member');
+  }
+}
+
 async function deleteCoachDocuments(
   db: Db,
   trainerId: string,
   opts: { session?: ClientSession }
 ): Promise<void> {
-  const upcoming = await db.collection(BOOKING_TABLE).findOne(
-    {
-      trainerId,
-      status: { $in: ['pending_payment', 'confirmed'] },
-      endsAt: { $gt: new Date().toISOString() },
-    },
-    opts
-  );
-  if (upcoming) throw new UpcomingSessionsError();
-
   await db.collection(BOOKING_SLOT_TABLE).deleteMany({ trainerId }, opts);
   await db.collection(TRAINER_LEAD_TABLE).deleteMany({ trainerId }, opts);
   await db.collection(TRAINER_REVIEW_TABLE).deleteMany({ trainerId }, opts);
@@ -102,7 +118,8 @@ async function deleteUserOwnedDocuments(
   session?: ClientSession
 ): Promise<void> {
   const opts = session ? { session } : {};
-  // First, because it can refuse.
+  // Before any delete, because it can refuse.
+  await assertNoUpcomingSessions(db, userId, trainerId, opts);
   if (trainerId) await deleteCoachDocuments(db, trainerId, opts);
 
   await db.collection(STEP_HISTORY_TABLE).deleteMany({ userId }, opts);
@@ -143,7 +160,7 @@ async function deleteUserOwnedDocuments(
 /**
  * Permanently removes the user row and all app data keyed by userId.
  * Sessions are stateless (Bearer resolves to DB user); deleting the user invalidates the token.
- * Throws UpcomingSessionsError, leaving everything in place, if a coach has sessions to come.
+ * Throws UpcomingSessionsError, leaving everything in place, if they have sessions to come.
  * Uses a multi-document transaction when the deployment supports it; otherwise falls back to sequential deletes.
  */
 async function deleteAccountByUserId(userId: string): Promise<void> {

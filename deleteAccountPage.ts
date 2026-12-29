@@ -51,6 +51,7 @@ function buildDeleteAccountPlayStoreHtml(): string {
   </ol>
 
   <p>If you are a coach with upcoming sessions, cancel them first under <strong>My bookings</strong>. Your clients are refunded in full, and you can then delete your account.</p>
+  <p>If you have booked a session with a coach that hasn't taken place yet, cancel it first in the same place. Any refund follows the cancellation policy shown when you cancel.</p>
 
   <h2>What data is removed</h2>
   <p>When you complete in-app account deletion, we permanently delete your account and associated personal data stored for the app, including:</p>

@@ -372,7 +372,10 @@ router.delete('/delete', authenticate, async (req: AuthenticatedRequest, res: Re
       return res.status(409).json({
         success: false,
         code: 'UPCOMING_SESSIONS',
-        message: 'Cancel your upcoming coaching sessions first, so your clients are refunded.',
+        message:
+          error.role === 'coach'
+            ? 'Cancel your upcoming coaching sessions first, so your clients are refunded.'
+            : 'Cancel your upcoming sessions first. Any refund follows the cancellation policy.',
       });
     }
     const err = error as Error;

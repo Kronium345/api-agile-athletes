@@ -376,6 +376,35 @@ for (const status of ['confirmed', 'pending_payment']) {
   });
 }
 
+for (const status of ['confirmed', 'pending_payment']) {
+  test(`a member with a ${status} session must cancel it before deleting`, { skip }, async () => {
+    const { trainerId, book } = await setUpCoach();
+    const bookingId = await book(status, future);
+    await db.collection('booking_slots').updateOne({ trainerId }, { $set: { available: false } });
+
+    const refused = await call('DELETE', '/auth/delete', ben);
+    assert.equal(refused.status, 409);
+    assert.equal(refused.body.code, 'UPCOMING_SESSIONS');
+    assert.match(refused.body.message, /cancellation policy/);
+    // Ben coaches too, and must still be listed.
+    assert.equal((await profileOf(ben)).published, true);
+    assert.ok(await db.collection('users').findOne({ userId: ben }));
+
+    assert.equal((await call('POST', `/bookings/${bookingId}/cancel`, ben)).status, 200);
+    assert.equal((await db.collection('booking_slots').findOne({ trainerId })).available, true);
+    assert.equal((await call('DELETE', '/auth/delete', ben)).status, 204);
+    assert.equal((await profileOf(ann)).published, true);
+  });
+}
+
+test('past and cancelled sessions do not stop a member deleting', { skip }, async () => {
+  const { book } = await setUpCoach();
+  await book('completed', past);
+  await book('confirmed', past);
+  await book('cancelled', future);
+  assert.equal((await call('DELETE', '/auth/delete', ben)).status, 204);
+});
+
 test('deleting a coach removes their coaching data and files, not other coaches', { skip }, async () => {
   const { trainerId, storageKey, book } = await setUpCoach();
   await book('completed', past);
