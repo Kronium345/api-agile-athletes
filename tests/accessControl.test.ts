@@ -7,6 +7,7 @@ import type { AddressInfo } from 'node:net';
 import { after, before, beforeEach, test } from 'node:test';
 import axios, { AxiosError } from 'axios';
 import express from 'express';
+import nodemailer from 'nodemailer';
 
 const uri = process.env.TEST_MONGO_URI;
 const skip = uri ? false : 'TEST_MONGO_URI not set';
@@ -38,6 +39,7 @@ async function call(method: string, path: string, user: string | null, body?: Js
 }
 
 const realFetch = globalThis.fetch;
+const emails: string[] = [];
 const coach = (user: string | null, prompt = 'hello') =>
   call('POST', '/chat/generate', user, { prompt, mode: 'coach' });
 const mealIdeas = (user: string) =>
@@ -61,6 +63,8 @@ before(async () => {
     MONGO_URI: uri,
     MONGO_DB_NAME: `access_test_${process.pid}`,
     JWT_SECRET: 'test-secret',
+    EMAIL_USER: 'app@example.com',
+    EMAIL_APP_PASSWORD: 'x',
     COHERE_API_KEY: 'x',
     GEMINI_API_KEY: 'x',
     FORM_COACH_API_URL: 'http://form-coach.test',
@@ -108,6 +112,15 @@ before(async () => {
     return Response.json({ exercise: 'back_squat', score: 80, issues: [], joint_angles: {} });
   }) as typeof fetch;
 
+  // Must be in place before the routes load the mailer.
+  nodemailer.createTransport = (() => ({
+    sendMail: async (mail: { html: string }) => {
+      emails.push(mail.html);
+      return { messageId: 'test' };
+    },
+    verify: () => {},
+  })) as any;
+
   const mongo = await import('../config/mongoClient.ts');
   await mongo.connectToMongo();
   db = mongo.getMongoClient().db(mongo.getMongoDbName());
@@ -126,6 +139,7 @@ before(async () => {
   app.use('/food', (await import('../routes/foodLog.ts')).default);
   app.use('/preferences', (await import('../routes/caloriePreferences.ts')).default);
   app.use('/analyze-food', (await import('../routes/analyzeFood.ts')).default);
+  app.use('/auth', (await import('../routes/auth.ts')).default);
   app.use('/premium', (await import('../routes/premium.ts')).default);
   const server = app.listen(0, '127.0.0.1');
   await new Promise((resolve) => server.once('listening', resolve));
@@ -213,6 +227,100 @@ test('food scans need a login and are only for their owner', { skip }, async () 
   assert.equal((await call('DELETE', `/foodScan/${ann}/${id}`, ben)).status, 403);
   assert.equal((await call('POST', '/foodScan', ben, { userId: ann, foodItems })).status, 403);
   assert.equal((await call('GET', `/foodScan/${ann}/${id}`, ann)).status, 200);
+});
+
+const forgot = (user: string) =>
+  call('POST', '/auth/forgotpassword', null, { email: `${user}@example.com` });
+const reset = (user: string, resetCode: unknown, newPassword = 'new-password') =>
+  call('POST', '/auth/resetpassword', null, { email: `${user}@example.com`, resetCode, newPassword });
+const lastCode = () => emails.at(-1)!.match(/\b\d{6}\b/)![0];
+const wrong = (code: string) => (code === '111111' ? '222222' : '111111');
+
+test('password reset: the code is only ever emailed, and works once', { skip }, async () => {
+  process.env.EMAIL_EXPOSE_RESET_CODE = 'true';
+  const sent = await forgot(ann);
+  delete process.env.EMAIL_EXPOSE_RESET_CODE;
+  assert.equal(sent.status, 200);
+  const code = lastCode();
+  assert.ok(!JSON.stringify(sent.body).includes(code));
+  assert.ok(!JSON.stringify(await db.collection('users').findOne({ userId: ann })).includes(code));
+
+  assert.equal((await reset(ben, code)).status, 400);
+  assert.equal((await reset(ann, code)).status, 200);
+  assert.equal((await reset(ann, code, 'another-one')).status, 400);
+  const signIn = { emailOrUsername: `${ann}@example.com`, password: 'new-password' };
+  assert.equal((await call('POST', '/auth/login', null, signIn)).status, 200);
+});
+
+test('password reset: five wrong guesses kill the code, even sent all at once', { skip }, async () => {
+  await forgot(ann);
+  const code = lastCode();
+  await Promise.all(Array.from({ length: 5 }, () => reset(ann, wrong(code))));
+  assert.equal((await reset(ann, code)).status, 400);
+  await forgot(ann);
+  assert.equal((await reset(ann, lastCode())).status, 200);
+});
+
+test('password reset: codes expire, and only five are sent an hour', { skip }, async () => {
+  await forgot(ann);
+  await db.collection('password_resets').updateOne({ _id: ann }, { $set: { expiresAt: new Date(past) } });
+  assert.equal((await reset(ann, lastCode())).status, 400);
+
+  const more = await Promise.all(Array.from({ length: 8 }, () => forgot(ann)));
+  assert.equal(more.filter((r) => r.status === 200).length, 4);
+  assert.equal(more.filter((r) => r.status === 429).length, 4);
+  assert.equal((await forgot(ben)).status, 200);
+
+  await db.collection('password_resets').updateOne({ _id: ann }, { $set: { windowStart: new Date(past) } });
+  assert.equal((await forgot(ann)).status, 200);
+});
+
+test('password reset: badly formed requests get a 400', { skip }, async () => {
+  assert.equal((await call('POST', '/auth/forgotpassword', null, { email: { $gt: '' } })).status, 400);
+  assert.equal((await reset(ann, { $ne: null })).status, 400);
+});
+
+test('deleting an account removes everything about that person only', { skip }, async () => {
+  const owned = [
+    'step_history', 'user_activity', 'exercise_history', 'favorites', 'user_stats', 'ai_chats',
+    'food_scans', 'food_logs', 'calorie_preferences', 'free_usage', 'pantries', 'body_scans',
+    'form_analyses', 'performance_checkins', 'recovery_sessions',
+  ];
+  for (const name of owned) {
+    await db.collection(name).insertMany([ann, ben].map((userId) => ({ userId, sessionId: userId })));
+  }
+  await db.collection('partner_connect_requests').insertMany([
+    { fromUserId: ann, toUserId: ben },
+    { fromUserId: ben, toUserId: ann },
+    { fromUserId: ben, toUserId: 'someone' },
+  ]);
+  const coachId = `coach-${ann}`;
+  await db.collection('trainer_profiles').insertOne({ trainerId: coachId, userId: coachId });
+  await db.collection('trainer_reviews').insertMany([
+    { trainerId: coachId, memberId: ann, rating: 1 },
+    { trainerId: coachId, memberId: ben, rating: 5 },
+  ]);
+  await db.collection('trainer_leads').insertMany([{ memberId: ann }, { memberId: ben }]);
+  await db.collection('trainer_videos').insertOne({ videoId: coachId, assignedMemberIds: [ann, ben] });
+  await db.collection('bookings').insertOne({ bookingId: coachId, memberId: ann });
+  await forgot(ann);
+
+  assert.equal((await call('DELETE', '/auth/delete', ann)).status, 204);
+
+  const mentions: string[] = [];
+  for (const { name } of await db.listCollections().toArray()) {
+    const docs = await db.collection(name).find().toArray();
+    // Coach ids contain ann's id, so compare whole values.
+    if (docs.some((doc: Json) => JSON.stringify(doc).includes(`"${ann}"`))) mentions.push(name);
+  }
+  assert.deepEqual(mentions, ['bookings']);
+  for (const name of [...owned, 'users']) {
+    assert.equal(await db.collection(name).countDocuments({ userId: ben }), 1, name);
+  }
+  assert.equal(await db.collection('partner_connect_requests').countDocuments({ fromUserId: ben }), 1);
+  const trainer = await db.collection('trainer_profiles').findOne({ trainerId: coachId });
+  assert.equal(trainer.ratingAvg, 5);
+  assert.equal(trainer.reviewCount, 1);
 });
 
 test('food logs need a login and are only for their owner', { skip }, async () => {

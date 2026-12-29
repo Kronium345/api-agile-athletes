@@ -3,6 +3,8 @@ import path from 'path';
 import type { ClientSession, Db } from 'mongodb';
 import { getMongoClient, getMongoDbName } from '../config/mongoClient.ts';
 import { FREE_USAGE_COLLECTION } from './freeUsage.ts';
+import { PASSWORD_RESET_COLLECTION } from './passwordReset.ts';
+import { recomputeTrainerRating } from './trainerProfile.ts';
 
 const USERS_TABLE = process.env.MONGO_USERS_COLLECTION || 'users';
 const STEP_HISTORY_TABLE = process.env.MONGO_STEP_HISTORY_COLLECTION || 'step_history';
@@ -16,6 +18,17 @@ const FOOD_LOG_TABLE = process.env.MONGO_FOOD_LOG_COLLECTION || 'food_logs';
 const CALORIE_PREFERENCES_TABLE =
   process.env.MONGO_CALORIE_PREFERENCES_COLLECTION || 'calorie_preferences';
 const USER_FRIENDS_TABLE = process.env.MONGO_USER_FRIENDS_COLLECTION || 'user_friends';
+const PANTRY_TABLE = process.env.MONGO_PANTRIES_COLLECTION || 'pantries';
+const BODY_SCAN_TABLE = process.env.MONGO_BODY_SCANS_COLLECTION || 'body_scans';
+const FORM_ANALYSIS_TABLE = process.env.MONGO_FORM_ANALYSES_COLLECTION || 'form_analyses';
+const PERFORMANCE_CHECKIN_TABLE =
+  process.env.MONGO_PERFORMANCE_CHECKINS_COLLECTION || 'performance_checkins';
+const RECOVERY_SESSION_TABLE = process.env.MONGO_RECOVERY_SESSIONS_COLLECTION || 'recovery_sessions';
+const PARTNER_CONNECT_TABLE =
+  process.env.MONGO_PARTNER_CONNECT_COLLECTION || 'partner_connect_requests';
+const TRAINER_LEAD_TABLE = process.env.MONGO_TRAINER_LEADS_COLLECTION || 'trainer_leads';
+const TRAINER_REVIEW_TABLE = process.env.MONGO_TRAINER_REVIEWS_COLLECTION || 'trainer_reviews';
+const TRAINER_VIDEO_TABLE = process.env.MONGO_TRAINER_VIDEOS_COLLECTION || 'trainer_videos';
 
 function isTransactionUnsupportedError(error: unknown): boolean {
   const err = error as { code?: number; codeName?: string; message?: string };
@@ -24,6 +37,8 @@ function isTransactionUnsupportedError(error: unknown): boolean {
   if (err.codeName === 'IllegalOperation' && msg.includes('transaction')) return true;
   if (msg.includes('replica set') && msg.includes('transaction')) return true;
   if (msg.includes('transactions are not supported')) return true;
+  // What a single-server MongoDB answers to the first write of a transaction.
+  if (msg.includes('does not support retryable writes')) return true;
   return false;
 }
 
@@ -57,6 +72,24 @@ async function deleteUserOwnedDocuments(db: Db, userId: string, session?: Client
     { $or: [{ userId }, { friendUserId: userId }] },
     opts
   );
+  await db.collection(PANTRY_TABLE).deleteMany({ userId }, opts);
+  await db.collection(BODY_SCAN_TABLE).deleteMany({ userId }, opts);
+  await db.collection(FORM_ANALYSIS_TABLE).deleteMany({ userId }, opts);
+  await db.collection(PERFORMANCE_CHECKIN_TABLE).deleteMany({ userId }, opts);
+  await db.collection(RECOVERY_SESSION_TABLE).deleteMany({ userId }, opts);
+  await db.collection(PARTNER_CONNECT_TABLE).deleteMany(
+    { $or: [{ fromUserId: userId }, { toUserId: userId }] },
+    opts
+  );
+  await db.collection<{ _id: string }>(PASSWORD_RESET_COLLECTION).deleteOne({ _id: userId }, opts);
+
+  // What they wrote to coaches. Bookings stay: they are payment records.
+  await db.collection(TRAINER_LEAD_TABLE).deleteMany({ memberId: userId }, opts);
+  await db.collection(TRAINER_REVIEW_TABLE).deleteMany({ memberId: userId }, opts);
+  await db
+    .collection<{ assignedMemberIds: string[] }>(TRAINER_VIDEO_TABLE)
+    .updateMany({ assignedMemberIds: userId }, { $pull: { assignedMemberIds: userId } }, opts);
+
   await db.collection(USERS_TABLE).deleteOne({ userId }, opts);
 }
 
@@ -71,6 +104,10 @@ async function deleteAccountByUserId(userId: string): Promise<void> {
   const usersColl = db.collection(USERS_TABLE);
   const userDoc = await usersColl.findOne({ userId });
   const avatarPath = userDoc ? (userDoc as Record<string, unknown>).avatar : undefined;
+
+  const reviewedTrainerIds: string[] = await db
+    .collection(TRAINER_REVIEW_TABLE)
+    .distinct('trainerId', { memberId: userId });
 
   const session = client.startSession();
   try {
@@ -94,6 +131,13 @@ async function deleteAccountByUserId(userId: string): Promise<void> {
   }
 
   await removeAvatarIfPresent(avatarPath);
+
+  // The account is gone by now, so a failed rating refresh mustn't report an error.
+  for (const trainerId of reviewedTrainerIds) {
+    await recomputeTrainerRating(trainerId).catch((error: unknown) => {
+      console.warn('[account-deletion] could not refresh coach rating', { trainerId, error });
+    });
+  }
 }
 
 export { deleteAccountByUserId };

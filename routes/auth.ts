@@ -10,6 +10,7 @@ import {
   getUserByUsername,
   updateUser,
 } from '../models/user.ts';
+import { issueResetCode, redeemResetCode } from '../models/passwordReset.ts';
 import { isEmailConfigured } from '../config/nodemailer.ts';
 import { sendPasswordResetEmail } from '../utils/send-email.ts';
 import { dispatchWelcomeEmail } from '../utils/dispatchWelcomeEmail.ts';
@@ -292,9 +293,9 @@ router.get('/current-user', authenticate, async (req: AuthenticatedRequest, res:
 });
 
 router.post('/forgotpassword', async (req: Request, res: Response) => {
-  const { email } = req.body as { email?: string };
+  const { email } = req.body as { email?: unknown };
 
-  if (!email?.trim()) {
+  if (typeof email !== 'string' || !email.trim()) {
     return res.status(400).json({ message: 'Email is required' });
   }
 
@@ -308,20 +309,17 @@ router.post('/forgotpassword', async (req: Request, res: Response) => {
       return res.status(404).json({ message: 'No account found with this email' });
     }
 
-    const resetCode = Math.floor(100000 + Math.random() * 900000).toString();
-    const resetCodeExpires = new Date(Date.now() + 15 * 60 * 1000).toISOString();
-
-    await updateUser(user.userId, { resetCode, resetCodeExpires });
+    const resetCode = await issueResetCode(user.userId);
+    if (!resetCode) {
+      return res
+        .status(429)
+        .json({ message: 'Too many reset codes requested. Please try again in an hour.' });
+    }
 
     await sendPasswordResetEmail(user.email, resetCode);
 
-    const exposeCode =
-      process.env.NODE_ENV !== 'production' || process.env.EMAIL_EXPOSE_RESET_CODE === 'true';
-
-    return res.status(200).json({
-      message: 'Reset code has been sent to your email',
-      ...(exposeCode ? { resetCode } : {}),
-    });
+    // Never return the code: anyone who knows the email address could use it.
+    return res.status(200).json({ message: 'Reset code has been sent to your email' });
   } catch (error: unknown) {
     const err = error as Error;
     console.error('Forgot password error:', err);
@@ -331,32 +329,30 @@ router.post('/forgotpassword', async (req: Request, res: Response) => {
 
 router.post('/resetpassword', async (req: Request, res: Response) => {
   const { email, resetCode, newPassword } = req.body as {
-    email?: string;
-    resetCode?: string;
-    newPassword?: string;
+    email?: unknown;
+    resetCode?: unknown;
+    newPassword?: unknown;
   };
 
-  if (!email?.trim() || !resetCode?.trim() || !newPassword) {
+  if (
+    typeof email !== 'string' ||
+    typeof resetCode !== 'string' ||
+    typeof newPassword !== 'string' ||
+    !email.trim() ||
+    !resetCode.trim() ||
+    !newPassword
+  ) {
     return res.status(400).json({ message: 'email, resetCode, and newPassword are required' });
   }
 
   try {
     const user = await getUserByEmail(email.trim());
-    if (
-      !user ||
-      user.resetCode !== resetCode.trim() ||
-      !user.resetCodeExpires ||
-      new Date(user.resetCodeExpires).getTime() < Date.now()
-    ) {
+    if (!user || !(await redeemResetCode(user.userId, resetCode.trim()))) {
       return res.status(400).json({ message: 'Invalid or expired reset code' });
     }
 
     const hashedPassword = await bcrypt.hash(newPassword, 12);
-    await updateUser(user.userId, {
-      password: hashedPassword,
-      resetCode: null,
-      resetCodeExpires: null,
-    });
+    await updateUser(user.userId, { password: hashedPassword });
 
     return res.status(200).json({ message: 'Password updated successfully' });
   } catch (error: unknown) {

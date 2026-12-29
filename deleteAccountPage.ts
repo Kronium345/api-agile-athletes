@@ -56,6 +56,12 @@ function buildDeleteAccountPlayStoreHtml(): string {
     <li>Your profile (name and related profile fields)</li>
     <li>Exercise and workout history</li>
     <li>Step history</li>
+    <li>Food logs, food scans, calorie preferences and saved fridge items</li>
+    <li>Body scans and exercise form analyses</li>
+    <li>Recovery check-ins and breathing sessions</li>
+    <li>AI chats</li>
+    <li>Friends and training partner requests</li>
+    <li>Messages to coaches and reviews you wrote</li>
     <li>Favorites and activity records</li>
     <li>Aggregated fitness stats tied to your account</li>
     <li>Profile photo (avatar) file, if you uploaded one</li>
@@ -63,6 +69,7 @@ function buildDeleteAccountPlayStoreHtml(): string {
   <p>Your sign-in session is tied to your account; after deletion, existing app tokens can no longer access an active account.</p>
 
   <h2>Data we may retain</h2>
+  <p>If you booked a coach, we keep the booking and payment record (dates, amounts and an internal ID, without your name or email) for accounting, refunds and disputes.</p>
   <p>We do not use this public page to create an account. If applicable law requires retaining certain minimal records (for example short-term server logs for security), those are described in our privacy policy and are not used to restore your deleted app profile.</p>
 
   <h2>Contact</h2>

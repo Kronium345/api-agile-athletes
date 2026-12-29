@@ -55,8 +55,6 @@ export interface User {
   emailSubscription?: boolean;
   emailNotifications?: EmailNotificationPrefs;
   lastMotivationEmail?: string | null;
-  resetCode?: string | null;
-  resetCodeExpires?: string | null;
   createdAt: string;
   updatedAt: string;
   [key: string]: unknown;
