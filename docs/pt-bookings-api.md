@@ -97,6 +97,13 @@ weren't.
 
 `POST /webhooks/stripe`, raw body, registered before the JSON parser.
 
+Two webhooks in Stripe point at this URL, each with its own signing secret:
+
+| Listens to | Events | Secret |
+| --- | --- | --- |
+| Your account | The payment and refund events below | `STRIPE_WEBHOOK_SECRET` |
+| Connected accounts | `account.updated` | `STRIPE_CONNECT_WEBHOOK_SECRET` |
+
 | Event | Effect |
 | --- | --- |
 | `payment_intent.succeeded` | Confirm the booking, unless it was already cancelled and refunded |

@@ -9,6 +9,7 @@ import fs from 'node:fs/promises';
 import axios, { AxiosError } from 'axios';
 import express from 'express';
 import nodemailer from 'nodemailer';
+import Stripe from 'stripe';
 
 const uri = process.env.TEST_MONGO_URI;
 const skip = uri ? false : 'TEST_MONGO_URI not set';
@@ -135,6 +136,8 @@ before(async () => {
   await usage.ensureFreeUsageIndexes();
 
   const app = express();
+  const webhook = (await import('../routes/stripeWebhook.ts')).default;
+  app.use('/webhooks/stripe', express.raw({ type: 'application/json' }), webhook);
   app.use(express.json({ limit: '15mb' }));
   app.use('/chat', (await import('../routes/aiChat.ts')).default);
   app.use('/foodScan', (await import('../routes/foodScan.ts')).default);
@@ -437,6 +440,61 @@ test('a coach stays listed if deleting fails', { skip }, async () => {
     Collection.prototype.deleteMany = original;
   }
   assert.equal((await profileOf(ann)).published, true);
+});
+
+async function stripeEvent(secret: string, event: Json) {
+  const payload = JSON.stringify({ id: 'evt_test', object: 'event', ...event });
+  const signature = Stripe.webhooks.generateTestHeaderString({ payload, secret });
+  const res = await realFetch(`${base}/webhooks/stripe`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'stripe-signature': signature },
+    body: payload,
+  });
+  return res.status;
+}
+
+test('Stripe webhooks: both secrets work, and coach accounts only change payout status', { skip }, async () => {
+  const { trainerId, book } = await setUpCoach();
+  const current = { stripeConnectAccountId: `acct_${ann}`, stripeConnectOnboarded: false };
+  await db.collection('trainer_profiles').updateOne({ trainerId }, { $set: current });
+  const bookingId = await book('pending_payment', future);
+  const coachReady = (id: string, ready = true) => ({
+    type: 'account.updated',
+    account: id,
+    data: { object: { id, charges_enabled: ready, payouts_enabled: ready, metadata: { userId: ann } } },
+  });
+  const paid = { type: 'payment_intent.succeeded', data: { object: { id: 'pi_x', metadata: { bookingId } } } };
+  const bookingStatus = async () => (await db.collection('bookings').findOne({ bookingId })).status;
+
+  Object.assign(process.env, {
+    STRIPE_SECRET_KEY: 'sk_test_x',
+    STRIPE_WEBHOOK_SECRET: 'whsec_ours',
+    STRIPE_CONNECT_WEBHOOK_SECRET: 'whsec_coaches',
+  });
+  try {
+    assert.equal(await stripeEvent('whsec_forged', coachReady(`acct_${ann}`)), 400);
+    assert.equal(await stripeEvent('whsec_coaches', coachReady('acct_old')), 200);
+    assert.equal((await profileOf(ann)).stripeConnectOnboarded, false);
+    assert.equal((await profileOf(ann)).stripeConnectAccountId, `acct_${ann}`);
+
+    assert.equal(await stripeEvent('whsec_coaches', coachReady(`acct_${ann}`)), 200);
+    assert.equal((await profileOf(ann)).stripeConnectOnboarded, true);
+    assert.equal(await stripeEvent('whsec_coaches', coachReady(`acct_${ann}`, false)), 200);
+    assert.equal((await profileOf(ann)).chargesEnabled, false);
+
+    assert.equal(await stripeEvent('whsec_coaches', { ...paid, account: `acct_${ann}` }), 200);
+    assert.equal(await bookingStatus(), 'pending_payment');
+
+    // Payments must keep working before the second secret is added.
+    delete process.env.STRIPE_CONNECT_WEBHOOK_SECRET;
+    assert.equal(await stripeEvent('whsec_coaches', coachReady(`acct_${ann}`)), 400);
+    assert.equal(await stripeEvent('whsec_ours', paid), 200);
+    assert.equal(await bookingStatus(), 'confirmed');
+  } finally {
+    process.env.STRIPE_SECRET_KEY = '';
+    delete process.env.STRIPE_WEBHOOK_SECRET;
+    delete process.env.STRIPE_CONNECT_WEBHOOK_SECRET;
+  }
 });
 
 test('food logs need a login and are only for their owner', { skip }, async () => {

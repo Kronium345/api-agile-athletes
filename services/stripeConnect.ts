@@ -222,23 +222,21 @@ export async function getConnectStatus(userId: string): Promise<{
 }
 
 export async function syncConnectAccountFromWebhook(account: Stripe.Account): Promise<void> {
-  const trainerId = account.metadata?.trainerId;
   const userId = account.metadata?.userId;
   if (!userId) return;
+
+  // An account they no longer use must not replace the one they do.
+  const profile = await getTrainerProfileByUserId(userId);
+  if (profile?.stripeConnectAccountId !== account.id) return;
 
   const chargesEnabled = Boolean(account.charges_enabled);
   const payoutsEnabled = Boolean(account.payouts_enabled);
 
   await updateTrainerProfile(userId, {
-    stripeConnectAccountId: account.id,
     stripeConnectOnboarded: chargesEnabled && payoutsEnabled,
     chargesEnabled,
     payoutsEnabled,
   });
-
-  if (trainerId) {
-    // metadata preserved for debugging
-  }
 }
 
 export async function createBookingPaymentIntent(params: {

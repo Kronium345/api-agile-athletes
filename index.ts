@@ -207,6 +207,7 @@ async function startServer() {
       stripe: stripeMode,
       stripeClientReady: Boolean(getStripe()),
       webhookSecret: Boolean(process.env.STRIPE_WEBHOOK_SECRET?.trim()),
+      connectWebhookSecret: Boolean(process.env.STRIPE_CONNECT_WEBHOOK_SECRET?.trim()),
       commissionPercent: getPlatformCommissionPercent(),
       cancellationWindowHours: describeCancellationPolicy().windowHours,
       adminApi: isAdminApiConfigured(),
@@ -219,6 +220,12 @@ async function startServer() {
     if (!process.env.STRIPE_WEBHOOK_SECRET?.trim()) {
       console.warn(
         '[marketplace] STRIPE_WEBHOOK_SECRET missing — bookings will only confirm via the app calling /bookings/:id/confirm'
+      );
+    }
+
+    if (!process.env.STRIPE_CONNECT_WEBHOOK_SECRET?.trim()) {
+      console.warn(
+        '[marketplace] STRIPE_CONNECT_WEBHOOK_SECRET missing — a coach’s payout status only updates when they open their Stripe screen'
       );
     }
 

@@ -21,11 +21,30 @@ async function resolveBooking(intent: Stripe.PaymentIntent): Promise<Booking | n
   return getBookingByPaymentIntent(intent.id);
 }
 
+/**
+ * Stripe calls this URL from two webhooks, each with its own secret: one for our own
+ * account (payments), one for coaches' connected accounts (payout status).
+ */
+function verifyEvent(stripe: Stripe, body: Buffer, sig: string, secrets: string[]): Stripe.Event {
+  let failure: unknown;
+  for (const secret of secrets) {
+    try {
+      return stripe.webhooks.constructEvent(body, sig, secret);
+    } catch (err) {
+      failure = err;
+    }
+  }
+  throw failure;
+}
+
 router.post('/', async (req: Request, res: Response) => {
   const stripe = getStripe();
-  const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET?.trim();
+  const secrets = [
+    process.env.STRIPE_WEBHOOK_SECRET?.trim(),
+    process.env.STRIPE_CONNECT_WEBHOOK_SECRET?.trim(),
+  ].filter((secret): secret is string => Boolean(secret));
 
-  if (!stripe || !webhookSecret) {
+  if (!stripe || !secrets.length) {
     return res.status(503).json({ success: false, error: 'Stripe webhooks not configured' });
   }
 
@@ -36,11 +55,16 @@ router.post('/', async (req: Request, res: Response) => {
 
   let event: Stripe.Event;
   try {
-    event = stripe.webhooks.constructEvent(req.body as Buffer, sig, webhookSecret);
+    event = verifyEvent(stripe, req.body as Buffer, sig, secrets);
   } catch (err) {
     const message = (err as Error).message;
     console.error('[stripe webhook] signature verification failed:', message);
     return res.status(400).json({ success: false, error: `Webhook Error: ${message}` });
+  }
+
+  // Set on events from a coach's account. Bookings are paid on ours, so ignore the rest.
+  if (event.account && event.type !== 'account.updated') {
+    return res.json({ received: true });
   }
 
   try {
