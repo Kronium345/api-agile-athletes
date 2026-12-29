@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { after, before, beforeEach, test } from 'node:test';
+import fs from 'node:fs/promises';
 import axios, { AxiosError } from 'axios';
 import express from 'express';
 import nodemailer from 'nodemailer';
@@ -40,6 +41,7 @@ async function call(method: string, path: string, user: string | null, body?: Js
 
 const realFetch = globalThis.fetch;
 const emails: string[] = [];
+const testFolders: string[] = [];
 const coach = (user: string | null, prompt = 'hello') =>
   call('POST', '/chat/generate', user, { prompt, mode: 'coach' });
 const mealIdeas = (user: string) =>
@@ -65,6 +67,8 @@ before(async () => {
     JWT_SECRET: 'test-secret',
     EMAIL_USER: 'app@example.com',
     EMAIL_APP_PASSWORD: 'x',
+    STRIPE_SECRET_KEY: '',
+    TRAINER_VIDEO_STORAGE: 'local',
     COHERE_API_KEY: 'x',
     GEMINI_API_KEY: 'x',
     FORM_COACH_API_URL: 'http://form-coach.test',
@@ -139,6 +143,7 @@ before(async () => {
   app.use('/food', (await import('../routes/foodLog.ts')).default);
   app.use('/preferences', (await import('../routes/caloriePreferences.ts')).default);
   app.use('/analyze-food', (await import('../routes/analyzeFood.ts')).default);
+  app.use('/bookings', (await import('../routes/bookings.ts')).default);
   app.use('/auth', (await import('../routes/auth.ts')).default);
   app.use('/premium', (await import('../routes/premium.ts')).default);
   const server = app.listen(0, '127.0.0.1');
@@ -154,6 +159,7 @@ before(async () => {
 
 after(async () => {
   globalThis.fetch = realFetch;
+  for (const folder of testFolders) await fs.rm(folder, { recursive: true, force: true });
   await close();
 });
 
@@ -321,6 +327,87 @@ test('deleting an account removes everything about that person only', { skip }, 
   const trainer = await db.collection('trainer_profiles').findOne({ trainerId: coachId });
   assert.equal(trainer.ratingAvg, 5);
   assert.equal(trainer.reviewCount, 1);
+});
+
+/** Makes ann a published coach with one of everything, and ben a member who uses them. */
+async function setUpCoach() {
+  const trainerId = `trainer-of-${ann}`;
+  const storageKey = `trainer-videos/test-${process.pid}-${ann}/clip.mp4`;
+  await fs.mkdir(`uploads/${storageKey}/..`, { recursive: true });
+  await fs.writeFile(`uploads/${storageKey}`, 'x');
+  await db.collection('trainer_profiles').insertMany([
+    { trainerId, userId: ann, published: true },
+    { trainerId: `trainer-of-${ben}`, userId: ben, published: true },
+  ]);
+  for (const name of ['booking_slots', 'trainer_leads', 'trainer_reviews', 'trainer_videos']) {
+    await db.collection(name).insertMany(
+      [trainerId, `trainer-of-${ben}`].map((id) => ({
+        trainerId: id, slotId: id, videoId: id, memberId: 'member', storageKey: id === trainerId ? storageKey : 'none',
+      }))
+    );
+  }
+  testFolders.push(`uploads/trainer-videos/test-${process.pid}-${ann}`);
+  await db.collection('users').updateOne({ userId: ben }, { $set: { savedTrainerIds: [trainerId, 'other'] } });
+  const book = (status: string, when: string) => {
+    const bookingId = `${trainerId}-${status}-${when}`;
+    const booking = { bookingId, trainerId, memberId: ben, slotId: trainerId, amountPence: 5000, status, startsAt: when, endsAt: when };
+    return db.collection('bookings').insertOne(booking).then(() => bookingId);
+  };
+  return { trainerId, storageKey, book };
+}
+const profileOf = (userId: string) => db.collection('trainer_profiles').findOne({ userId });
+
+for (const status of ['confirmed', 'pending_payment']) {
+  test(`a coach with a ${status} session must cancel it before deleting`, { skip }, async () => {
+    const { trainerId, storageKey, book } = await setUpCoach();
+    const bookingId = await book(status, future);
+
+    const refused = await call('DELETE', '/auth/delete', ann);
+    assert.equal(refused.status, 409);
+    assert.equal(refused.body.code, 'UPCOMING_SESSIONS');
+    assert.equal((await profileOf(ann)).published, true);
+    assert.ok(await db.collection('users').findOne({ userId: ann }));
+    assert.equal(await db.collection('booking_slots').countDocuments({ trainerId }), 1);
+    await fs.access(`uploads/${storageKey}`);
+
+    assert.equal((await call('POST', `/bookings/${bookingId}/cancel`, ann)).status, 200);
+    assert.equal((await call('DELETE', '/auth/delete', ann)).status, 204);
+    assert.equal(await profileOf(ann), null);
+  });
+}
+
+test('deleting a coach removes their coaching data and files, not other coaches', { skip }, async () => {
+  const { trainerId, storageKey, book } = await setUpCoach();
+  await book('completed', past);
+  await book('confirmed', past);
+  await book('cancelled', future);
+
+  assert.equal((await call('DELETE', '/auth/delete', ann)).status, 204);
+  for (const name of ['trainer_profiles', 'booking_slots', 'trainer_leads', 'trainer_reviews', 'trainer_videos']) {
+    assert.equal(await db.collection(name).countDocuments({ trainerId }), 0, name);
+    assert.equal(await db.collection(name).countDocuments({ trainerId: `trainer-of-${ben}` }), 1, name);
+  }
+  assert.equal(await db.collection('bookings').countDocuments({ trainerId }), 3);
+  assert.deepEqual((await db.collection('users').findOne({ userId: ben })).savedTrainerIds, ['other']);
+  await assert.rejects(fs.access(`uploads/${storageKey}`));
+  // The member's booking list still loads without the coach's profile.
+  assert.equal((await call('GET', '/bookings/me', ben)).body.bookings.length, 3);
+});
+
+test('a coach stays listed if deleting fails', { skip }, async () => {
+  await setUpCoach();
+  const { deleteAccountByUserId } = await import('../models/accountDeletion.ts');
+  const { Collection } = await import('mongodb');
+  const original = Collection.prototype.deleteMany;
+  Collection.prototype.deleteMany = async () => {
+    throw new Error('database trouble');
+  };
+  try {
+    await assert.rejects(deleteAccountByUserId(ann), /database trouble/);
+  } finally {
+    Collection.prototype.deleteMany = original;
+  }
+  assert.equal((await profileOf(ann)).published, true);
 });
 
 test('food logs need a login and are only for their owner', { skip }, async () => {

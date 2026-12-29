@@ -1,6 +1,6 @@
 import express, { Request, Response } from 'express';
 import { authenticate, AuthenticatedRequest } from '../middleware/auth.ts';
-import { deleteAccountByUserId } from '../models/accountDeletion.ts';
+import { deleteAccountByUserId, UpcomingSessionsError } from '../models/accountDeletion.ts';
 import bcrypt from 'bcryptjs';
 import {
   authenticateUser,
@@ -368,6 +368,13 @@ router.delete('/delete', authenticate, async (req: AuthenticatedRequest, res: Re
     await deleteAccountByUserId(userId);
     return res.status(204).send();
   } catch (error: unknown) {
+    if (error instanceof UpcomingSessionsError) {
+      return res.status(409).json({
+        success: false,
+        code: 'UPCOMING_SESSIONS',
+        message: 'Cancel your upcoming coaching sessions first, so your clients are refunded.',
+      });
+    }
     const err = error as Error;
     console.error('Delete account error:', err);
     return res.status(500).json({

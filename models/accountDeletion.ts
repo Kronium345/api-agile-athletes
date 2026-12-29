@@ -4,7 +4,13 @@ import type { ClientSession, Db } from 'mongodb';
 import { getMongoClient, getMongoDbName } from '../config/mongoClient.ts';
 import { FREE_USAGE_COLLECTION } from './freeUsage.ts';
 import { PASSWORD_RESET_COLLECTION } from './passwordReset.ts';
-import { recomputeTrainerRating } from './trainerProfile.ts';
+import {
+  getTrainerProfileByUserId,
+  recomputeTrainerRating,
+  updateTrainerProfile,
+} from './trainerProfile.ts';
+import { listTrainerVideosForTrainer } from './trainerVideo.ts';
+import { deleteTrainerVideoObject } from '../services/trainerVideoStorage.ts';
 
 const USERS_TABLE = process.env.MONGO_USERS_COLLECTION || 'users';
 const STEP_HISTORY_TABLE = process.env.MONGO_STEP_HISTORY_COLLECTION || 'step_history';
@@ -29,6 +35,12 @@ const PARTNER_CONNECT_TABLE =
 const TRAINER_LEAD_TABLE = process.env.MONGO_TRAINER_LEADS_COLLECTION || 'trainer_leads';
 const TRAINER_REVIEW_TABLE = process.env.MONGO_TRAINER_REVIEWS_COLLECTION || 'trainer_reviews';
 const TRAINER_VIDEO_TABLE = process.env.MONGO_TRAINER_VIDEOS_COLLECTION || 'trainer_videos';
+const TRAINER_PROFILE_TABLE = process.env.MONGO_TRAINER_PROFILES_COLLECTION || 'trainer_profiles';
+const BOOKING_SLOT_TABLE = process.env.MONGO_BOOKING_SLOTS_COLLECTION || 'booking_slots';
+const BOOKING_TABLE = process.env.MONGO_BOOKINGS_COLLECTION || 'bookings';
+
+/** A coach still has sessions to give. Cancelling them is what refunds the members. */
+export class UpcomingSessionsError extends Error {}
 
 function isTransactionUnsupportedError(error: unknown): boolean {
   const err = error as { code?: number; codeName?: string; message?: string };
@@ -56,8 +68,43 @@ async function removeAvatarIfPresent(avatarPath: unknown): Promise<void> {
   }
 }
 
-async function deleteUserOwnedDocuments(db: Db, userId: string, session?: ClientSession): Promise<void> {
+/** Throws before changing anything if the coach has sessions that are booked or being paid for. */
+async function deleteCoachDocuments(
+  db: Db,
+  trainerId: string,
+  opts: { session?: ClientSession }
+): Promise<void> {
+  const upcoming = await db.collection(BOOKING_TABLE).findOne(
+    {
+      trainerId,
+      status: { $in: ['pending_payment', 'confirmed'] },
+      endsAt: { $gt: new Date().toISOString() },
+    },
+    opts
+  );
+  if (upcoming) throw new UpcomingSessionsError();
+
+  await db.collection(BOOKING_SLOT_TABLE).deleteMany({ trainerId }, opts);
+  await db.collection(TRAINER_LEAD_TABLE).deleteMany({ trainerId }, opts);
+  await db.collection(TRAINER_REVIEW_TABLE).deleteMany({ trainerId }, opts);
+  await db.collection(TRAINER_VIDEO_TABLE).deleteMany({ trainerId }, opts);
+  await db
+    .collection<{ savedTrainerIds: string[] }>(USERS_TABLE)
+    .updateMany({ savedTrainerIds: trainerId }, { $pull: { savedTrainerIds: trainerId } }, opts);
+  // Last, so a coach is still listed if something above fails without a transaction.
+  await db.collection(TRAINER_PROFILE_TABLE).deleteOne({ trainerId }, opts);
+}
+
+async function deleteUserOwnedDocuments(
+  db: Db,
+  userId: string,
+  trainerId?: string,
+  session?: ClientSession
+): Promise<void> {
   const opts = session ? { session } : {};
+  // First, because it can refuse.
+  if (trainerId) await deleteCoachDocuments(db, trainerId, opts);
+
   await db.collection(STEP_HISTORY_TABLE).deleteMany({ userId }, opts);
   await db.collection(ACTIVITY_TABLE).deleteMany({ userId }, opts);
   await db.collection(EXERCISE_HISTORY_TABLE).deleteMany({ userId }, opts);
@@ -96,6 +143,7 @@ async function deleteUserOwnedDocuments(db: Db, userId: string, session?: Client
 /**
  * Permanently removes the user row and all app data keyed by userId.
  * Sessions are stateless (Bearer resolves to DB user); deleting the user invalidates the token.
+ * Throws UpcomingSessionsError, leaving everything in place, if a coach has sessions to come.
  * Uses a multi-document transaction when the deployment supports it; otherwise falls back to sequential deletes.
  */
 async function deleteAccountByUserId(userId: string): Promise<void> {
@@ -109,11 +157,16 @@ async function deleteAccountByUserId(userId: string): Promise<void> {
     .collection(TRAINER_REVIEW_TABLE)
     .distinct('trainerId', { memberId: userId });
 
+  const coach = await getTrainerProfileByUserId(userId);
+  const videos = coach ? await listTrainerVideosForTrainer(coach.trainerId) : [];
+  // Hide the coach before looking at their bookings, so no new one can slip in.
+  if (coach?.published) await updateTrainerProfile(userId, { published: false });
+
   const session = client.startSession();
   try {
     try {
       await session.withTransaction(async () => {
-        await deleteUserOwnedDocuments(db, userId, session);
+        await deleteUserOwnedDocuments(db, userId, coach?.trainerId, session);
       });
     } catch (error: unknown) {
       if (isTransactionUnsupportedError(error)) {
@@ -121,18 +174,29 @@ async function deleteAccountByUserId(userId: string): Promise<void> {
           userId,
           message: (error as Error)?.message,
         });
-        await deleteUserOwnedDocuments(db, userId);
+        await deleteUserOwnedDocuments(db, userId, coach?.trainerId);
       } else {
         throw error;
       }
     }
+  } catch (error: unknown) {
+    if (coach?.published) await updateTrainerProfile(userId, { published: true });
+    throw error;
   } finally {
     await session.endSession();
   }
 
   await removeAvatarIfPresent(avatarPath);
 
-  // The account is gone by now, so a failed rating refresh mustn't report an error.
+  // The account is gone by now, so a failure below mustn't report an error.
+  for (const video of videos) {
+    await deleteTrainerVideoObject(video.storageKey, video.thumbnailKey).catch((error: unknown) => {
+      console.warn('[account-deletion] could not remove coach video file', {
+        storageKey: video.storageKey,
+        message: (error as Error)?.message,
+      });
+    });
+  }
   for (const trainerId of reviewedTrainerIds) {
     await recomputeTrainerRating(trainerId).catch((error: unknown) => {
       console.warn('[account-deletion] could not refresh coach rating', { trainerId, error });
