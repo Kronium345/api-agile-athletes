@@ -2,6 +2,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import type { ClientSession, Db } from 'mongodb';
 import { getMongoClient, getMongoDbName } from '../config/mongoClient.ts';
+import { FREE_USAGE_COLLECTION } from './freeUsage.ts';
 
 const USERS_TABLE = process.env.MONGO_USERS_COLLECTION || 'users';
 const STEP_HISTORY_TABLE = process.env.MONGO_STEP_HISTORY_COLLECTION || 'step_history';
@@ -51,6 +52,7 @@ async function deleteUserOwnedDocuments(db: Db, userId: string, session?: Client
   await db.collection(FOOD_SCAN_TABLE).deleteMany({ userId }, opts);
   await db.collection(FOOD_LOG_TABLE).deleteMany({ userId }, opts);
   await db.collection(CALORIE_PREFERENCES_TABLE).deleteMany({ userId }, opts);
+  await db.collection(FREE_USAGE_COLLECTION).deleteMany({ userId }, opts);
   await db.collection(USER_FRIENDS_TABLE).deleteMany(
     { $or: [{ userId }, { friendUserId: userId }] },
     opts

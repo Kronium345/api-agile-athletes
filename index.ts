@@ -54,6 +54,9 @@ import bodyScanRoutes from './routes/bodyScan.ts';
 import performanceRoutes from './routes/performance.ts';
 import recoveryRoutes from './routes/recovery.ts';
 import pantryRoutes from './routes/pantry.ts';
+import premiumRoutes from './routes/premium.ts';
+import { ensureFreeUsageIndexes } from './models/freeUsage.ts';
+import { isPremiumCheckConfigured } from './services/premium.ts';
 import { checkBodyScanReady, checkFormCoachReady } from './services/formCoachClient.ts';
 import {
   getTrainerVideoStorageProvider,
@@ -113,6 +116,7 @@ app.use('/community', communityRoutes);
 app.use('/performance', performanceRoutes);
 app.use('/recovery', recoveryRoutes);
 app.use('/pantry', pantryRoutes);
+app.use('/premium', premiumRoutes);
 app.use('/uploads', express.static('uploads'));
 
 /**
@@ -148,6 +152,17 @@ app.use((req, res) => {
 
 async function startServer() {
   try {
+    // Without it nobody can sign in, so stop the deploy here and leave the old one running.
+    if (!process.env.JWT_SECRET?.trim()) {
+      throw new Error('JWT_SECRET is required');
+    }
+    if (process.env.JWT_SECRET.trim() === 'jwt-secret') {
+      console.warn('[auth] JWT_SECRET is the example value, so anyone could forge a login. Change it.');
+    }
+    if (!isPremiumCheckConfigured()) {
+      console.warn('[premium] REVENUECAT_SECRET_KEY missing: only the app checks Premium, and free goes are off');
+    }
+
     await connectToMongo();
     await ensureUserIndexes();
     await ensureTrainerProfileIndexes();
@@ -160,6 +175,7 @@ async function startServer() {
     await ensureBodyScanIndexes();
     await ensureRecoverySessionIndexes();
     await ensurePantryIndexes();
+    await ensureFreeUsageIndexes();
     verifyEmailTransport();
     const welcomeLogo = welcomeEmailLogoUrl();
     if (welcomeLogo) {

@@ -46,8 +46,12 @@ Legacy routes **`/auth/signup`** and **`/auth/signin`** remain for older clients
 
 | Mode | Behavior |
 |------|----------|
-| **`coach`** | Requires `Authorization: Bearer <JWT>`. Loads profile + stats from Mongo (user, user-stats, steps total, activity days this month) and prepends a plain-text context block before the client prompt. Premium is enforced in the mobile app (RevenueCat), not on this route yet. |
+| **`coach`** | Loads profile + stats from Mongo (user, user-stats, steps total, activity days this month) and prepends a plain-text context block before the client prompt. Free users get 3 messages, ever. |
 | **`mind`** (default) | Uses `prompt` as sent — no fitness profile injection (Mind Center). |
+
+Every request needs `Authorization: Bearer <JWT>`, and so do the saved-chat routes, which only return the caller's own chats.
+
+Premium is checked with RevenueCat when `REVENUECAT_SECRET_KEY` is set. Without Premium or a free go, routes answer **402** with `code: "PREMIUM_REQUIRED"`. Free goes are in `services/premiumAccess.ts`; `GET /premium/access` returns what's left.
 
 Legacy clients: omit `mode` → **mind**. Temporary coach inference: Bearer token + prompt contains the app’s plain-text format instructions (`Format your reply in plain text only…`).
 
@@ -95,7 +99,7 @@ Low-confidence mislabels (e.g. chicken → lasagna at 22%) return `needsManualSe
 
 ### Routes
 
-- `POST /analyze-food` — preview scan
+- `POST /analyze-food` — preview scan (login and Premium)
 - `GET /analyze-food/search?q=` — USDA manual search
 - `POST /analyze-food/correct` — `{ foodName }` → trusted primary (no save)
 - `POST /foodScan/analyze` — analyze; auto-saves only when high confidence

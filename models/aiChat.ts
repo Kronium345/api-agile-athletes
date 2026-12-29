@@ -56,8 +56,10 @@ async function saveChat(
   return updated!;
 }
 
+/** By-id lookups always include the owner, so one user can't reach another's chat. */
 async function updateChatById(
   chatId: string,
+  userId: string,
   updates: { title?: string; messages?: ChatMessage[] }
 ): Promise<AIChatDocument | null> {
   if (!ObjectId.isValid(chatId)) return null;
@@ -73,7 +75,7 @@ async function updateChatById(
   }
 
   const result = await collection.findOneAndUpdate(
-    { _id: new ObjectId(chatId) },
+    { _id: new ObjectId(chatId), userId },
     { $set },
     { returnDocument: 'after' }
   );
@@ -86,16 +88,16 @@ async function getChatsByUserId(userId: string): Promise<AIChatDocument[]> {
   return collection.find({ userId }).sort({ savedAt: -1 }).toArray();
 }
 
-async function getChatById(chatId: string): Promise<AIChatDocument | null> {
+async function getChatById(chatId: string, userId: string): Promise<AIChatDocument | null> {
   if (!ObjectId.isValid(chatId)) return null;
   const collection = getChatCollection();
-  return collection.findOne({ _id: new ObjectId(chatId) });
+  return collection.findOne({ _id: new ObjectId(chatId), userId });
 }
 
-async function deleteChatById(chatId: string): Promise<AIChatDocument | null> {
+async function deleteChatById(chatId: string, userId: string): Promise<AIChatDocument | null> {
   if (!ObjectId.isValid(chatId)) return null;
   const collection = getChatCollection();
-  const deleted = await collection.findOneAndDelete({ _id: new ObjectId(chatId) });
+  const deleted = await collection.findOneAndDelete({ _id: new ObjectId(chatId), userId });
   return deleted ?? null;
 }
 

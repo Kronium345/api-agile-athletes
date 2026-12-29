@@ -16,6 +16,7 @@ import {
   MAX_BODY_SCAN_IMAGE_BYTES,
   submitBodyScan,
 } from '../services/formCoachClient.ts';
+import { sendPremiumRequired, startPremiumUse } from '../services/premiumAccess.ts';
 import { bodyScanRateLimiter } from '../utils/bodyScanRateLimit.ts';
 
 const router = express.Router();
@@ -260,6 +261,8 @@ router.post(
       }
 
       const side = files?.side_image?.[0];
+
+      if (!(await startPremiumUse(req.userId!, 'premiumOnly'))) return sendPremiumRequired(res);
 
       const result = await submitBodyScan({
         frontImage: {

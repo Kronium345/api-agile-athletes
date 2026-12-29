@@ -13,6 +13,7 @@ import {
   normalizeExerciseId,
   validateExerciseForAnalysis,
 } from '../services/formCoachClient.ts';
+import { sendPremiumRequired, startPremiumUse, type PremiumUse } from '../services/premiumAccess.ts';
 import { formCoachRateLimiter } from '../utils/formCoachRateLimit.ts';
 
 const router = express.Router();
@@ -134,6 +135,7 @@ router.post(
     });
   },
   async (req: AuthenticatedRequest, res: Response) => {
+    let use: PremiumUse | null = null;
     try {
       const exerciseId = resolveExerciseId(req.body?.exercise ?? req.query?.exercise);
       await validateExerciseForAnalysis(exerciseId);
@@ -161,6 +163,9 @@ router.post(
         });
       }
 
+      use = await startPremiumUse(req.userId!, 'formCoach');
+      if (!use) return sendPremiumRequired(res);
+
       const result = await analyzeFormVideo({
         videoBuffer,
         filename,
@@ -173,6 +178,7 @@ router.post(
         result: { ...result, exercise: exerciseId },
         videoUrl: videoUrl || undefined,
       });
+      await use.complete();
 
       return res.json({
         success: true,
@@ -193,6 +199,8 @@ router.post(
         success: false,
         error: 'Form Coach analysis failed',
       });
+    } finally {
+      await use?.release();
     }
   }
 );

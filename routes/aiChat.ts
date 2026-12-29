@@ -1,6 +1,6 @@
 import express, { Request, Response } from 'express';
 import { ObjectId } from 'mongodb';
-import { authenticate, tryResolveAuthenticatedUser, type AuthenticatedRequest } from '../middleware/auth.ts';
+import { authenticate, type AuthenticatedRequest } from '../middleware/auth.ts';
 import {
   deleteChatById,
   getChatById,
@@ -19,7 +19,9 @@ import {
   buildUserCoachContext,
 } from '../utils/coach-context.ts';
 import { chatGenerateRateLimiter } from '../utils/chatRateLimit.ts';
-import { resolveChatMode } from '../utils/chatMode.ts';
+import { sendPremiumRequired, startPremiumUse, type PremiumUse } from '../services/premiumAccess.ts';
+import { isExerciseSessionPrompt, resolveChatMode } from '../utils/chatMode.ts';
+import { isSelfOr403 } from '../utils/ownership.ts';
 import { routeParam } from '../utils/routeParams.ts';
 
 const router = express.Router();
@@ -62,7 +64,7 @@ router.get('/status', async (_req: Request, res: Response) => {
       delete: 'DELETE /chat/delete-chat/:chatId',
     },
     generateModes: {
-      coach: 'JWT required; server injects profile stats (mode: "coach" or X-Chat-Mode: coach)',
+      coach: 'Server injects profile stats (mode: "coach" or X-Chat-Mode: coach)',
       mind: 'No fitness profile injection (mode: "mind" or default)',
     },
     hint: cohereConfigured
@@ -75,17 +77,17 @@ router.get('/status', async (_req: Request, res: Response) => {
  * Upsert by userId + title (legacy Fitness One behavior).
  * Optional chatId: update existing document by Mongo _id instead.
  */
-router.post('/save-chat', async (req: Request, res: Response) => {
-  const { userId, title, messages, chatId } = req.body as {
+router.post('/save-chat', authenticate, async (req: AuthenticatedRequest, res: Response) => {
+  const { userId: claimedUserId, title, messages, chatId } = req.body as {
     userId?: string;
     title?: string;
     messages?: ChatMessage[];
     chatId?: string;
   };
 
-  if (!userId?.trim()) {
-    return res.status(400).json({ message: 'userId is required' });
-  }
+  if (!isSelfOr403(req, claimedUserId, res)) return;
+  const userId = req.userId!;
+
   if (!title?.trim()) {
     return res.status(400).json({ message: 'title is required' });
   }
@@ -102,15 +104,12 @@ router.post('/save-chat', async (req: Request, res: Response) => {
       if (!ObjectId.isValid(chatId)) {
         return res.status(400).json({ message: 'Invalid chatId format' });
       }
-      saved = await updateChatById(chatId, { title: title.trim(), messages });
+      saved = await updateChatById(chatId, userId, { title: title.trim(), messages });
       if (!saved) {
         return res.status(404).json({ message: 'Chat not found' });
       }
-      if (saved.userId !== userId) {
-        return res.status(403).json({ message: 'Chat does not belong to this user' });
-      }
     } else {
-      saved = await saveChat(userId.trim(), title.trim(), messages);
+      saved = await saveChat(userId, title.trim(), messages);
     }
 
     return res.status(200).json({
@@ -123,12 +122,10 @@ router.post('/save-chat', async (req: Request, res: Response) => {
   }
 });
 
-router.get('/get-chat/:userId', async (req: Request, res: Response) => {
+router.get('/get-chat/:userId', authenticate, async (req: AuthenticatedRequest, res: Response) => {
   const userId = routeParam(req.params.userId);
 
-  if (!userId.trim()) {
-    return res.status(400).json({ message: 'userId is required' });
-  }
+  if (!isSelfOr403(req, userId, res)) return;
 
   try {
     const chats = await getChatsByUserId(userId);
@@ -140,7 +137,7 @@ router.get('/get-chat/:userId', async (req: Request, res: Response) => {
   }
 });
 
-router.delete('/delete-chat/:chatId', async (req: Request, res: Response) => {
+router.delete('/delete-chat/:chatId', authenticate, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const chatId = routeParam(req.params.chatId);
 
@@ -148,7 +145,7 @@ router.delete('/delete-chat/:chatId', async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Invalid chat ID format' });
     }
 
-    const deletedChat = await deleteChatById(chatId);
+    const deletedChat = await deleteChatById(chatId, req.userId!);
 
     if (!deletedChat) {
       return res.status(404).json({ error: 'Chat not found' });
@@ -188,8 +185,10 @@ router.get('/coach-context', authenticate, async (req: AuthenticatedRequest, res
  * Body: { prompt: string, mode?: "coach" | "mind", chatHistory?: ChatMessage[] }
  * Header: X-Chat-Mode: coach | mind
  * Response: { generations: [{ text }] }
+ *
+ * Needs Premium; free users get a few AI Coach messages (see services/premiumAccess.ts).
  */
-router.post('/generate', chatGenerateRateLimiter, async (req: Request, res: Response) => {
+router.post('/generate', chatGenerateRateLimiter, authenticate, async (req: AuthenticatedRequest, res: Response) => {
   const { prompt, chatHistory, messages } = req.body as {
     prompt?: string;
     mode?: string;
@@ -200,20 +199,21 @@ router.post('/generate', chatGenerateRateLimiter, async (req: Request, res: Resp
   const history = chatHistory ?? messages ?? [];
   const promptText = typeof prompt === 'string' ? prompt : '';
   const mode = resolveChatMode(req, promptText);
+  const feature = isExerciseSessionPrompt(promptText)
+    ? 'exerciseSession'
+    : mode === 'coach'
+      ? 'aiCoach'
+      : 'premiumOnly';
+  let use: PremiumUse | null = null;
 
   try {
+    use = await startPremiumUse(req.userId!, feature);
+    if (!use) return sendPremiumRequired(res);
+
     let effectivePrompt = promptText;
 
     if (mode === 'coach') {
-      const auth = await tryResolveAuthenticatedUser(req as AuthenticatedRequest);
-      if (!auth) {
-        return res.status(401).json({
-          error: 'Authentication required',
-          details: 'Bearer token required for AI Coach mode',
-        });
-      }
-
-      const ctx = await buildUserCoachContext(auth.userId);
+      const ctx = await buildUserCoachContext(req.userId!);
       effectivePrompt = buildCoachAugmentedPrompt(promptText, ctx);
     }
 
@@ -221,6 +221,7 @@ router.post('/generate', chatGenerateRateLimiter, async (req: Request, res: Resp
       prompt: effectivePrompt,
       chatHistory: history,
     });
+    await use.complete();
 
     const logPayload: Record<string, unknown> = {
       model,
@@ -228,7 +229,7 @@ router.post('/generate', chatGenerateRateLimiter, async (req: Request, res: Resp
       promptLength: promptText.length,
     };
     if (mode === 'coach') {
-      logPayload.userId = (req as AuthenticatedRequest).userId;
+      logPayload.userId = req.userId;
     }
     console.log('[chat] generate ok', logPayload);
 
@@ -245,10 +246,12 @@ router.post('/generate', chatGenerateRateLimiter, async (req: Request, res: Resp
     return res.status(500).json({
       error: 'Failed to generate response',
     });
+  } finally {
+    await use?.release();
   }
 });
 
-router.get('/get-chat-by-id/:chatId', async (req: Request, res: Response) => {
+router.get('/get-chat-by-id/:chatId', authenticate, async (req: AuthenticatedRequest, res: Response) => {
   const chatId = routeParam(req.params.chatId);
 
   try {
@@ -256,7 +259,7 @@ router.get('/get-chat-by-id/:chatId', async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Invalid chat ID format' });
     }
 
-    const chat = await getChatById(chatId);
+    const chat = await getChatById(chatId, req.userId!);
 
     if (!chat) {
       return res.status(404).json({ error: 'Chat not found' });

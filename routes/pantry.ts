@@ -4,6 +4,7 @@ import { getCaloriePreferences } from '../models/caloriePreferences.ts';
 import { ensurePantryIndexes, getPantryItems, replacePantryItems } from '../models/pantry.ts';
 import { generateMealIdeas, MealIdeasError } from '../services/pantryMealIdeas.ts';
 import { PhotoScanError, scanPantryPhoto } from '../services/pantryPhotoScan.ts';
+import { sendPremiumRequired, startPremiumUse, type PremiumUse } from '../services/premiumAccess.ts';
 import { mealIdeasRateLimiter, photoScanRateLimiter } from '../utils/mealIdeasRateLimit.ts';
 import { validateMealIdeasBody, validatePantryItems, validatePhotoScanBody } from '../utils/pantryValidation.ts';
 
@@ -52,13 +53,18 @@ router.post('/meal-ideas', authenticate, mealIdeasRateLimiter, async (req: Authe
     return res.status(400).json({ success: false, message: parsed.message });
   }
 
+  let use: PremiumUse | null = null;
   try {
+    use = await startPremiumUse(req.userId!, 'fridgeScan');
+    if (!use) return sendPremiumRequired(res);
+
     // The calorie goal is a nice-to-have for the prompt; never fail the request over it.
     const preferences = await getCaloriePreferences(req.userId!).catch(() => null);
     const ideas = await generateMealIdeas({
       ...parsed.value,
       dailyCalorieTarget: preferences?.dailyCalorieIntake ?? null,
     });
+    await use.complete();
     return res.json({ success: true, ideas });
   } catch (error: unknown) {
     if (error instanceof MealIdeasError) {
@@ -67,6 +73,8 @@ router.post('/meal-ideas', authenticate, mealIdeasRateLimiter, async (req: Authe
     }
     console.error('POST /pantry/meal-ideas error:', error);
     return res.status(500).json({ success: false, message: "Couldn't come up with meal ideas right now. Please try again." });
+  } finally {
+    await use?.release();
   }
 });
 
@@ -81,8 +89,13 @@ router.post('/scan-photo', authenticate, photoScanRateLimiter, async (req: Authe
     return res.status(400).json({ success: false, message: parsed.message });
   }
 
+  let use: PremiumUse | null = null;
   try {
+    use = await startPremiumUse(req.userId!, 'fridgePhoto');
+    if (!use) return sendPremiumRequired(res);
+
     const result = await scanPantryPhoto(parsed.value);
+    await use.complete();
     return res.json({ success: true, ...result });
   } catch (error: unknown) {
     if (error instanceof PhotoScanError) {
@@ -91,6 +104,8 @@ router.post('/scan-photo', authenticate, photoScanRateLimiter, async (req: Authe
     }
     console.error('POST /pantry/scan-photo error:', error);
     return res.status(500).json({ success: false, message: "Couldn't scan that photo right now. Please try again." });
+  } finally {
+    await use?.release();
   }
 });
 

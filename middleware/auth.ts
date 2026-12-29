@@ -7,40 +7,6 @@ interface AuthenticatedRequest<P = any, ResBody = any, ReqBody = any, ReqQuery =
   userId?: string;
 }
 
-function decodeJwtPayload(token: string): Record<string, any> | null {
-  const parts = token.split('.');
-  if (parts.length !== 3) {
-    return null;
-  }
-
-  try {
-    const payloadBase64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-    const padded = payloadBase64 + '='.repeat((4 - (payloadBase64.length % 4)) % 4);
-    const payloadJson = Buffer.from(padded, 'base64').toString('utf8');
-    return JSON.parse(payloadJson);
-  } catch {
-    return null;
-  }
-}
-
-function resolveUserIdFromToken(token: string): string | null {
-  const jwtPayload = decodeJwtPayload(token);
-  if (jwtPayload) {
-    const jwtUserId =
-      jwtPayload.sub ||
-      jwtPayload.userId ||
-      jwtPayload.user_id ||
-      jwtPayload.uid ||
-      jwtPayload.id;
-
-    if (typeof jwtUserId === 'string' && jwtUserId.trim()) {
-      return jwtUserId.trim();
-    }
-  }
-
-  return token.trim() || null;
-}
-
 export async function tryResolveAuthenticatedUser(
   req: AuthenticatedRequest
 ): Promise<{ user: NonNullable<Awaited<ReturnType<typeof getUserById>>>; userId: string } | null> {
@@ -51,10 +17,9 @@ export async function tryResolveAuthenticatedUser(
 
   const token = authHeader.split(' ')[1];
   const verified = verifyAuthToken(token);
-  const resolvedUserId = verified?.userId ?? resolveUserIdFromToken(token);
-  if (!resolvedUserId) return null;
+  if (!verified) return null;
 
-  const user = await getUserById(resolvedUserId);
+  const user = await getUserById(verified.userId);
   if (!user) return null;
 
   req.user = user;

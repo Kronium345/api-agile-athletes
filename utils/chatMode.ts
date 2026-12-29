@@ -38,6 +38,11 @@ export function isCoachFormatPrompt(prompt: string): boolean {
   );
 }
 
+/** The one-exercise session on the app's exercise screen (lib/exerciseWorkouts/aiSession.ts). */
+export function isExerciseSessionPrompt(prompt: string): boolean {
+  return prompt.includes('Create a focused workout session using ONLY this single exercise');
+}
+
 /**
  * Resolve chat mode: explicit body/header wins; then Mind markers; then coach inference
  * (auth + coach format prefix); default mind for legacy clients.

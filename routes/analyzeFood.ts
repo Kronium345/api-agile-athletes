@@ -1,6 +1,7 @@
 import express, { Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
+import { authenticate, type AuthenticatedRequest } from '../middleware/auth.ts';
 import { stripDataUrlPrefix } from '../services/clarifaiClient.ts';
 import {
   analyzeImage,
@@ -9,6 +10,7 @@ import {
   mapFoodItemForResponse,
   searchFoodNutrition,
 } from '../services/foodService.ts';
+import { sendPremiumRequired, startPremiumUse } from '../services/premiumAccess.ts';
 import { buildFoodScanApiPayload } from '../services/foodScanResponse.ts';
 import {
   foodAnalysisErrorToHttp,
@@ -16,6 +18,8 @@ import {
 } from '../utils/foodAnalysisErrors.ts';
 
 const router = express.Router();
+
+router.use(authenticate);
 
 const JOKES = [
   "Haha! That's not a food item! Try again.",
@@ -72,13 +76,15 @@ router.post('/correct', async (req: Request, res: Response) => {
   }
 });
 
-router.post('/', async (req: Request, res: Response) => {
+/** The AI scan. Needs Premium, like POST /foodScan/analyze. */
+router.post('/', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { imageBase64 } = req.body as { imageBase64?: string };
 
     if (!imageBase64) {
       return res.status(400).json({ message: 'Image base64 data missing' });
     }
+    if (!(await startPremiumUse(req.userId!, 'premiumOnly'))) return sendPremiumRequired(res);
 
     const buffer = Buffer.from(stripDataUrlPrefix(imageBase64), 'base64');
     const uploadsDir = path.join('uploads');

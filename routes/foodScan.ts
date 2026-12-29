@@ -1,5 +1,6 @@
 import express, { Request, Response } from 'express';
 import { ObjectId } from 'mongodb';
+import { authenticate, type AuthenticatedRequest } from '../middleware/auth.ts';
 import {
   createFoodScan,
   deleteFoodScan,
@@ -37,7 +38,9 @@ import {
   startOfMonth,
   startOfWeek,
 } from '../utils/dateRanges.ts';
+import { isSelfOr403 } from '../utils/ownership.ts';
 import { routeParam } from '../utils/routeParams.ts';
+import { sendPremiumRequired, startPremiumUse } from '../services/premiumAccess.ts';
 
 const router = express.Router();
 
@@ -95,18 +98,11 @@ function attachAnalysisImages<
   };
 }
 
-function resolveUserIdFilter(req: Request): string | undefined {
-  const fromQuery = req.query.userId;
-  if (typeof fromQuery === 'string' && fromQuery.trim()) return fromQuery.trim();
-  return undefined;
-}
+router.post('/', authenticate, async (req: AuthenticatedRequest, res: Response) => {
+  const { userId: claimedUserId, foodItems } = req.body as { userId?: string; foodItems?: FoodItemWithNutrition[] };
 
-router.post('/', async (req: Request, res: Response) => {
-  const { userId, foodItems } = req.body as { userId?: string; foodItems?: FoodItemWithNutrition[] };
-
-  if (!userId) {
-    return res.status(400).json({ message: 'User ID is required' });
-  }
+  if (!isSelfOr403(req, claimedUserId, res)) return;
+  const userId = req.userId!;
 
   try {
     const withImages = attachFoodImages(foodItems || []);
@@ -186,11 +182,13 @@ router.get('/search', async (req: Request, res: Response) => {
 });
 
 /** Save a manually corrected food after a low-confidence scan. */
-router.post('/confirm', async (req: Request, res: Response) => {
-  const { userId, foodName } = req.body as { userId?: string; foodName?: string };
+router.post('/confirm', authenticate, async (req: AuthenticatedRequest, res: Response) => {
+  const { userId: claimedUserId, foodName } = req.body as { userId?: string; foodName?: string };
 
-  if (!userId || !foodName?.trim()) {
-    return res.status(400).json({ message: 'userId and foodName are required' });
+  if (!isSelfOr403(req, claimedUserId, res)) return;
+  const userId = req.userId!;
+  if (!foodName?.trim()) {
+    return res.status(400).json({ message: 'foodName is required' });
   }
 
   try {
@@ -218,14 +216,18 @@ router.post('/confirm', async (req: Request, res: Response) => {
   }
 });
 
-router.post('/analyze', async (req: Request, res: Response) => {
-  const { userId, imagePath } = req.body as { userId?: string; imagePath?: string };
+router.post('/analyze', authenticate, async (req: AuthenticatedRequest, res: Response) => {
+  const { userId: claimedUserId, imagePath } = req.body as { userId?: string; imagePath?: string };
 
-  if (!userId || !imagePath) {
-    return res.status(400).json({ message: 'User ID and image path are required' });
+  if (!isSelfOr403(req, claimedUserId, res)) return;
+  const userId = req.userId!;
+  if (!imagePath) {
+    return res.status(400).json({ message: 'Image path is required' });
   }
 
   try {
+    if (!(await startPremiumUse(userId, 'premiumOnly'))) return sendPremiumRequired(res);
+
     const imageBase64 = stripDataUrlPrefix(imagePath);
     const rawAnalysis = await analyzeImage(imageBase64);
 
@@ -275,7 +277,7 @@ router.post('/analyze', async (req: Request, res: Response) => {
   }
 });
 
-router.get('/scans/month/:year/:month', async (req: Request, res: Response) => {
+router.get('/scans/month/:year/:month', authenticate, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const year = Number(routeParam(req.params.year));
     const month = Number(routeParam(req.params.month));
@@ -283,7 +285,7 @@ router.get('/scans/month/:year/:month', async (req: Request, res: Response) => {
       return res.status(400).json({ message: 'Invalid year or month' });
     }
 
-    const userId = resolveUserIdFilter(req);
+    const userId = req.userId!;
     const start = startOfMonth(year, month);
     const end = endOfMonth(year, month);
     const scans = await findScansInRange(start, end, userId);
@@ -298,9 +300,9 @@ router.get('/scans/month/:year/:month', async (req: Request, res: Response) => {
   }
 });
 
-router.get('/scans/week', async (req: Request, res: Response) => {
+router.get('/scans/week', authenticate, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const userId = resolveUserIdFilter(req);
+    const userId = req.userId!;
     const scans = await findScansInRange(startOfWeek(), endOfWeek(), userId);
     return res.json({
       totalScans: scans.length,
@@ -312,9 +314,9 @@ router.get('/scans/week', async (req: Request, res: Response) => {
   }
 });
 
-router.get('/scans/today', async (req: Request, res: Response) => {
+router.get('/scans/today', authenticate, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const userId = resolveUserIdFilter(req);
+    const userId = req.userId!;
     const today = new Date();
     const scans = await findScansInRange(startOfDay(today), endOfDay(today), userId);
     return res.json({
@@ -327,14 +329,14 @@ router.get('/scans/today', async (req: Request, res: Response) => {
   }
 });
 
-router.get('/scans/date/:date', async (req: Request, res: Response) => {
+router.get('/scans/date/:date', authenticate, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const day = parseYyyyMmDd(routeParam(req.params.date));
     if (!day) {
       return res.status(400).json({ message: 'Invalid date format. Use YYYY-MM-DD' });
     }
 
-    const userId = resolveUserIdFilter(req);
+    const userId = req.userId!;
     const scans = await findScansInRange(startOfDay(day), endOfDay(day), userId);
     return res.json({ scans: mapScansForResponse(scans) });
   } catch (error: unknown) {
@@ -343,9 +345,9 @@ router.get('/scans/date/:date', async (req: Request, res: Response) => {
   }
 });
 
-router.get('/scans/last-three-days', async (req: Request, res: Response) => {
+router.get('/scans/last-three-days', authenticate, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const userId = resolveUserIdFilter(req);
+    const userId = req.userId!;
     const days: Array<{ date: string; scans: ScanDocument[] }> = [];
 
     for (let i = 2; i >= 0; i--) {
@@ -370,9 +372,11 @@ router.get('/scans/last-three-days', async (req: Request, res: Response) => {
   }
 });
 
-router.get('/:userId', async (req: Request, res: Response) => {
+router.get('/:userId', authenticate, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const scans = await getFoodScansByUserId(routeParam(req.params.userId));
+    const userId = routeParam(req.params.userId);
+    if (!isSelfOr403(req, userId, res)) return;
+    const scans = await getFoodScansByUserId(userId);
     return res.json(mapScansForResponse(scans));
   } catch (error: unknown) {
     const err = error as Error;
@@ -380,9 +384,10 @@ router.get('/:userId', async (req: Request, res: Response) => {
   }
 });
 
-router.get('/:userId/:id', async (req: Request, res: Response) => {
+router.get('/:userId/:id', authenticate, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const userId = routeParam(req.params.userId);
+    if (!isSelfOr403(req, userId, res)) return;
     const id = routeParam(req.params.id);
 
     if (!ObjectId.isValid(id)) {
@@ -401,9 +406,10 @@ router.get('/:userId/:id', async (req: Request, res: Response) => {
   }
 });
 
-router.delete('/:userId/:id', async (req: Request, res: Response) => {
+router.delete('/:userId/:id', authenticate, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const userId = routeParam(req.params.userId);
+    if (!isSelfOr403(req, userId, res)) return;
     const id = routeParam(req.params.id);
 
     if (!ObjectId.isValid(id)) {

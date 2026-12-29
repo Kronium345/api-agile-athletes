@@ -1,17 +1,19 @@
-import express, { Request, Response } from 'express';
+import express, { Response } from 'express';
+import { authenticate, type AuthenticatedRequest } from '../middleware/auth.ts';
 import {
   getCaloriePreferences,
   upsertCaloriePreferences,
   type ActivityLevel,
   type MealPreferences,
 } from '../models/caloriePreferences.ts';
+import { isSelfOr403 } from '../utils/ownership.ts';
 import { routeParam } from '../utils/routeParams.ts';
 
 const router = express.Router();
 
-router.post('/preferences', async (req: Request, res: Response) => {
+router.post('/preferences', authenticate, async (req: AuthenticatedRequest, res: Response) => {
   const {
-    userId,
+    userId: claimedUserId,
     currentWeight,
     goalWeight,
     dailyCalorieIntake,
@@ -26,9 +28,11 @@ router.post('/preferences', async (req: Request, res: Response) => {
     mealPreferences?: MealPreferences;
   };
 
-  if (!userId || currentWeight === undefined || !activityLevel) {
+  if (!isSelfOr403(req, claimedUserId, res)) return;
+  const userId = req.userId!;
+  if (currentWeight === undefined || !activityLevel) {
     return res.status(400).json({
-      message: 'userId, currentWeight, and activityLevel are required',
+      message: 'currentWeight and activityLevel are required',
     });
   }
 
@@ -48,9 +52,12 @@ router.post('/preferences', async (req: Request, res: Response) => {
   }
 });
 
-router.get('/preferences/:userId', async (req: Request, res: Response) => {
+router.get('/preferences/:userId', authenticate, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const preferences = await getCaloriePreferences(routeParam(req.params.userId));
+    const userId = routeParam(req.params.userId);
+    if (!isSelfOr403(req, userId, res)) return;
+
+    const preferences = await getCaloriePreferences(userId);
     if (!preferences) {
       return res.status(404).send();
     }
